@@ -1,0 +1,33 @@
+name: UI improvement
+description: Layout, wording, accessibility or mobile-screen suggestion
+labels: ["ui"]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not paste demo logins, `demo/credentials.txt`, tokens or personal data. Describe screens in words or attach a screenshot of Demo Mode only."
+  - type: input
+    id: screen
+    attributes:
+      label: Screen and role
+      placeholder: "Volunteer, Available Pickups"
+    validations: {required: true}
+  - type: dropdown
+    id: width
+    attributes:
+      label: Screen width
+      options: ["390 px (phone)", "768 px (tablet)", "1024 px", "1440 px", "1920 px", "Other"]
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is confusing, hard to use or wrongly worded
+    validations: {required: true}
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested change
+  - type: checkboxes
+    id: honesty
+    attributes:
+      label: Wording check
+      options:
+        - label: The change keeps simulated, estimated and real data clearly labelled

@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as the documentation says
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not paste demo logins, `demo/credentials.txt`, tokens or personal data. Describe screens in words or attach a screenshot of Demo Mode only."
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options: ["Demo Mode (8081)", "Live Mode (8080)"]
+    validations: {required: true}
+  - type: dropdown
+    id: role
+    attributes:
+      label: Signed in as
+      options: ["Duty Officer", "Supplier", "Volunteer", "Not signed in"]
+    validations: {required: true}
+  - type: input
+    id: page
+    attributes:
+      label: Page or screen and scenario letter (if any)
+      placeholder: "Route Intelligence, scenario U"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ... 2. ... 3. ..."
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+    validations: {required: true}
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Windows 11, Python 3.12, Chrome 130, road graph installed: yes/no"
+  - type: textarea
+    id: output
+    attributes:
+      label: Error text or console output (no secrets)
+      render: text

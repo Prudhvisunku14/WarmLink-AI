@@ -1,0 +1,9 @@
+* text=auto
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.sh text eol=lf
+*.png binary
+
+# Vendored third-party files must stay byte-identical (their published integrity hashes are tested)
+web/vendor/** -text
+*.gz binary

@@ -1,0 +1,61 @@
+# Known limitations (Phase 5B.1)
+
+Written for: team members and judges who need to know what the system does **not** do, so they do not over-claim it. Each item says what is true today and what would change it.
+
+Status words: **Verified** (measured or tested here), **Estimated / simulated** (a model, labelled as one on screen), **Pending** (needs something outside this project), **Not implemented**.
+
+## Routing
+
+| Limitation | Status | Detail |
+|---|---|---|
+| Durations are not live traffic | Estimated | The road graph assigns a speed per road class (primary roads 38 km/h and so on). No real journey has been timed against it. The screens say "Durations are estimated, not live traffic." |
+| Live traffic | Pending | The live-traffic mode exists as an inert provider. It needs a licensed traffic feed, which is paid or restricted, and none was activated. |
+| Road graph covers central and south Delhi only | Verified | Latitude 28.44 to 28.74, longitude 76.98 to 77.50. A journey that starts or ends outside is labelled "outside the road network" and keeps a straight-line estimate, never presented as a road route. |
+| Road graph is built by you | Pending (setup) | `py -3.12 tools\setup_road_network.py` downloads a 38 MB public OpenStreetMap extract and builds a 26 MB graph. Neither file is in Git. Without it the app runs on estimates. |
+| Vehicle restrictions | Not implemented | Profiles change speeds and the roads a mode may use (walking, cycling, motor, light motor, heavy goods). Weight, height, turn and time-of-day restrictions and one-way exceptions for goods vehicles are **not** modelled; a goods-vehicle route is not a legal-routing claim. |
+| Foot and bicycle OSRM engines | Pending | Only the car engine was built and compared. Walking and cycling use the local road graph; with OSRM configured and no matching engine, a walker or cyclist is reported "unavailable", never silently routed as a car. |
+| Road graph against OSRM | Verified, limited | See [advanced routing](advanced-routing.md#verification-status) for the exact comparison. Distances agree closely; durations are not comparable one for one because the engines use different speed assumptions. |
+| Positions are approximate | Estimated | Demo Mode uses locality-level coordinates (possibly 1 to 3 km off). Live positions are used only when owner-confirmed or officer-verified. Simulated coordinates are labelled. |
+
+## Allocation and optimisation
+
+* The allocation was already exact in Phase 5B. **Phase 5B.1 does not place more blankets and its first solve is slower** (up to about 2.7 times, at most 0.12 s in the benchmark). What improved is the follow-up analysis: backups, criticality, and consistency across screens ([performance improvements](performance-improvements.md)).
+* The exact sensitivity shortcut applies when no collection point or shelter is short of stock or demand; otherwise it falls back to the full solver. Results were compared with an exhaustive solver on thousands of random instances, not on real operations.
+* Benchmarks are on simulated operations from fixed seeds and a fixed clock. The 100-pickup rows are 67 seeded plus 33 synthetic pickups (marked). They show algorithm behaviour, not real shortages.
+* Backup coverage in the demonstration world is mostly 0 %: very few volunteers are eligible for any pickup. That is a property of the simulated instance.
+
+## Multi-stop trips
+
+* The planner proposes trips of two to four deliveries from **one** collection point (an officer can assign a few more by hand). Several collection points on one trip are not supported.
+* The grouping of pickups into trips is a heuristic (the order of a trip's stops is exact up to six stops) and is labelled "heuristic", never "optimal". It can use more kilometres than the single plan when it delivers more blankets.
+* A volunteer holds one active trip. Splitting one pickup between volunteers is not supported.
+* Collected goods are never redistributed automatically. If a stop cannot be completed, an officer decides; the return flow records what came back.
+
+## Dynamic reallocation
+
+* Proposals are derived, not stored. Until an officer's first Approve the comparison reference is held in memory, so a server restart starts the comparison again from the then-current plan.
+* Approve and Reject record a decision. They do not move a reservation. An officer moves a delivery with the ordinary Reallocate command, which re-checks eligibility.
+
+## Traffic
+
+* The demonstration scenarios (morning peak, evening peak, heavy congestion) are documented multipliers on estimated durations. They are simulated and labelled so everywhere.
+* A road closure is only available when a road graph is loaded. With estimates or OSRM no alternative path is calculated and none is claimed. Closure against the real graph was checked by hand (route changed from 4.66 km to 5.45 km); the automated tests cover the estimate provider's honest refusal.
+
+## Predictive demand
+
+* **No forecast panel and no model.** Real DUSIB data covers 22 nights; only one night of matching weather exists locally, and about 48 % of shelter-nights are unreported. A rolling-origin audit shows that the existing rule (the median of the previous seven nights) is the best simple baseline. A machine-learning model needs at least 30 nights of weather and is **pending** more recorded data ([predictive demand](predictive-demand.md)).
+* Models are never trained on simulated data and shown as real.
+
+## Privacy and accounts
+
+* Volunteers see coarse distance bands before claiming, not exact distances or anyone's position.
+* A volunteer's location expires at the end of the shift and is deleted; updates are limited to six per hour. No location history is stored.
+* Authentication limits from Phase 5.5A remain: local HTTP on 127.0.0.1, no multi-factor sign-in, no email verification or emailed password reset, in-process rate limiting. See [authentication](authentication.md#security-limitations).
+
+## Verification gaps
+
+* No real stock, delivery or volunteer data has been run through the system. The Phase 3 business scenarios on authorised records remain **pending** and are skipped, not counted as passed.
+* Scenario Z (road closure) on the real road graph was verified by a manual script, not by the automated suite.
+* The browser harnesses run headless Chrome on temporary data with simulated users. They check layout, controls and errors, not usability with real volunteers.
+* AWS deployment, `sam validate`, `sam build` and DynamoDB Local have not been run. Nothing was deployed and no AWS resource was created.
+* Not pushed to GitHub. The repository is prepared, not published.

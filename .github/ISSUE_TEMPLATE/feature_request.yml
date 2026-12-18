@@ -1,0 +1,26 @@
+name: Feature request
+description: A new capability
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Who needs it and what problem does it solve
+    validations: {required: true}
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+    validations: {required: true}
+  - type: textarea
+    id: data
+    attributes:
+      label: Data and permissions involved
+      description: Which role sees or changes what? Any personal or location data? Any new external service?
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Constraints
+      options:
+        - label: Needs no paid API and no third-party Python package (or says why it must)
+        - label: Does not send real emails, SMS or notifications

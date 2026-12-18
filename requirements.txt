@@ -1,0 +1,5 @@
+# WarmLink AI runs on the Python standard library alone (Python 3.12 recommended).
+# Nothing needs to be installed to run Live Mode, Demo Mode, the tests or the browser checks.
+#
+# Optional, only for the AWS packaging work in a later phase (not needed locally):
+#   pip install -r requirements-aws.txt

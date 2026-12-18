@@ -1,0 +1,34 @@
+name: Algorithm issue
+description: Wrong, surprising or slow allocation, routing, multi-stop, criticality or reallocation result
+labels: ["algorithm"]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not paste demo logins, `demo/credentials.txt`, tokens or personal data. Describe screens in words or attach a screenshot of Demo Mode only."
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: ["Allocation / Route Intelligence", "Multi-stop trips", "Criticality / backups", "Dynamic reallocation", "What-If Simulator", "Road routing / traffic", "Performance", "Other"]
+    validations: {required: true}
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Routing provider shown on the page
+      options: ["Estimated travel time — simulation model", "Road-network route", "Local OSRM", "Straight-line distance"]
+  - type: textarea
+    id: what
+    attributes:
+      label: What the page showed and what you believe is correct, with the reasoning
+      description: Pickup, volunteer and shelter codes (demo codes are fine), figures from the allocation summary, and the scenario letter if one was loaded.
+    validations: {required: true}
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+    validations: {required: true}
+  - type: input
+    id: timing
+    attributes:
+      label: If it is slow
+      placeholder: "number of open pickups, seconds taken, analysis status shown"

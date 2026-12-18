@@ -1,0 +1,13 @@
+Implement Phase 2 of WarmLink AI. Read the shared guide and Phase 1 changes first. Work in the existing application. Preserve the confirmed-data-only policy and backend contracts. Build one responsive site with four task-focused views backed by the same board, plus a Data Sources panel. These views are navigation for a trusted team. Do not claim they provide identity verification or access control.
+
+Coordinator — Show “Check tonight”, stock available to reserve, uncommitted demand, open routes, reserved loads, in-transit loads and confirmations. Mark partial totals with the number of current reports included. Rank actions to resolve an exception or gather a missing report. Provide a useful last-updated label and a visible offline state.
+
+Collection point — Make “Record count” the primary action. Ask for a consistent point code, full physical quantity, reporting team code, validity deadline and explicit confirmation. Show the previous balance, on-hand, held and free quantities. Explain the change before a recount replaces a balance. Accept genuine zero. Detect a possible duplicate point before creating another row.
+
+Shelter — Enter the current outstanding quantity and receive-by time. Show committed and still-open quantities separately. Highlight requests below commitments. Allow acknowledgement of an actual full receipt. Keep attendance separate from requests.
+
+Volunteer — Record a confirmed origin, destination, capacity, departure, expected handover and volunteer code. Display only current eligible offers for new work. Make the next permitted action clear. Keep the existing reservation flow working while Phase 3 adds a shared pickup.
+
+Use a warm off-white background, dark pine green, legible type and amber for attention. Use icons with text, visible keyboard focus, clear units, readable dates in IST and accessible form errors. No decorative statistics, imaginary partners, invented coordinates or inactive buttons. Keep an open form from being overwritten by a refresh. Show a conflict if its revision is stale.
+
+Test at 390-pixel and desktop widths. Confirm every action maps to a real command and the failure state never shows stale stock as available. Report changes, actual checks and missing evidence. Stop after Phase 2.

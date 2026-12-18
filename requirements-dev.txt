@@ -1,0 +1,14 @@
+# WarmLink AI has no third-party Python dependencies, for running or for testing. Python 3.10 or newer (3.12 recommended).
+# This file exists so that a development setup is one familiar command:
+#
+#     pip install -r requirements-dev.txt
+#
+-r requirements.txt
+
+# Run the unit tests (standard library only):
+#     py -3.12 -X utf8 -B -m unittest discover -s tests -t .
+#
+# Optional external programs, not Python packages (nothing is downloaded by pip):
+#   * Google Chrome or Microsoft Edge     - the browser checks in tools/browser_*.py drive it headless.
+#   * Docker                              - only for tools/osrm_docker.py (an optional second routing engine).
+#   * ~100 MB of disk for the road graph  - tools/setup_road_network.py downloads the OpenStreetMap extract of Delhi (ODbL licence).

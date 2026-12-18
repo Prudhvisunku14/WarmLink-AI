@@ -1,0 +1,142 @@
+/* Phase 5A: Demo Mode banner, the operations map, location dialogs, analytics charts and the demonstration controls.
+   Colour is never the only signal: markers differ in shape and glyph, and anything simulated is dashed, badged and labelled. */
+
+/* ------------------------------------------------------------ demo banner */
+:root { --banner-h: 0px; }
+body.is-demo { --banner-h: 38px; }
+.demo-banner { position: sticky; top: 0; z-index: 70; min-height: 38px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 7px 14px; background: #5b3a04; color: #fff; font: 700 13.5px/1.35 var(--font); letter-spacing: .1px; border-bottom: 3px solid var(--amber-500); }
+body.is-demo .sidebar { top: var(--banner-h); height: calc(100vh - var(--banner-h)); }
+body.is-demo .topbar { top: var(--banner-h); }
+body.is-demo .site-head { top: var(--banner-h); }
+body.is-demo .shell { min-height: calc(100vh - var(--banner-h)); }
+@media (max-width: 960px) { body.is-demo .sidebar { top: var(--banner-h); height: calc(100vh - var(--banner-h)); } }
+@media (max-width: 520px) { body.is-demo { --banner-h: 58px; } .demo-banner { font-size: 12.5px; } }
+
+.sim-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 99px; border: 1px dashed #111827; background: #fff; color: #111827; font: 700 11px/1.5 var(--font); letter-spacing: .3px; text-transform: uppercase; vertical-align: middle; white-space: nowrap; }
+
+/* ------------------------------------------------------------ tiles used by the new screens */
+.tile-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.kv-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.kv-table th { text-align: left; width: 42%; color: var(--ink-2); font-weight: 600; padding: 5px 8px 5px 0; vertical-align: top; }
+.kv-table td { padding: 5px 0; overflow-wrap: anywhere; }
+.kv-table tr + tr { border-top: 1px solid var(--line); }
+
+/* ------------------------------------------------------------ the operations map */
+.opsmap { display: grid; gap: 14px; min-width: 0; }
+.om-grid { display: grid; grid-template-columns: minmax(230px, 270px) minmax(0, 1fr) minmax(230px, 290px); gap: 14px; align-items: start; }
+/* Below about 1560 px the map would be too narrow between two side panels: it takes the full width and the panels sit side by side under it. */
+@media (max-width: 1560px) {
+  .om-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "centre centre" "left right"; }
+  .om-centre { grid-area: centre; }
+  .om-left { grid-area: left; }
+  .om-right { grid-area: right; }
+}
+.om-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
+.om-panel > summary { cursor: pointer; padding: 12px 16px; list-style: none; display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.om-panel > summary::-webkit-details-marker { display: none; }
+.om-panel > summary::after { content: "▾"; color: var(--ink-3); }
+.om-panel:not([open]) > summary::after { content: "▸"; }
+.om-scroll { padding: 0 16px 16px; max-height: 70vh; overflow: auto; }
+.om-centre { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px; display: grid; gap: 8px; }
+.om-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.om-search { position: relative; flex: 1 1 240px; min-width: 0; }
+.om-search input { width: 100%; }
+.om-results { position: absolute; z-index: 1100; left: 0; right: 0; top: calc(100% + 4px); background: #fff; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); box-shadow: var(--shadow); max-height: 300px; overflow: auto; padding: 4px; }
+.om-results button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 9px 12px; border-radius: 7px; cursor: pointer; min-height: 40px; }
+.om-results button:hover, .om-results button:focus-visible { background: var(--pine-50); }
+.om-results p { padding: 8px 12px; }
+.om-tools { display: flex; gap: 8px; }
+.om-map-wrap { position: relative; }
+.om-map { height: 620px; width: 100%; border-radius: 10px; border: 1px solid var(--line-strong); background: #e8eef0; z-index: 0; }
+.om-mini { height: 300px; }
+.om-picker { height: 280px; margin: 10px 0; }
+.om-map.no-tiles { background: linear-gradient(#d3ddd8 1px, transparent 1px) 0 0 / 100% 60px, linear-gradient(90deg, #d3ddd8 1px, transparent 1px) 0 0 / 60px 100%, #eef2f0; }
+.om-note { position: absolute; left: 10px; bottom: 34px; z-index: 500; background: var(--amber-100); color: var(--amber-800); border: 1px solid #efd5a5; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; font-weight: 600; max-width: calc(100% - 20px); }
+.om-status { margin: 0; }
+.om-fs { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 12px 12px; margin: 0 0 12px; min-width: 0; }
+.om-fs legend { font-weight: 650; font-size: 13px; padding: 0 6px; }
+.om-fs label:not(.lg):not(.check) { display: block; font-size: 13.5px; font-weight: 600; margin-top: 6px; }
+.om-fs select { width: 100%; margin-top: 4px; }
+.om-fs label.check { display: flex; gap: 8px; align-items: center; font-weight: 500; min-height: 36px; }
+.om-h { margin: 14px 0 6px; font-size: 14px; }
+.om-title { font-size: 16px; margin-bottom: 4px; overflow-wrap: anywhere; }
+.om-list-ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13.5px; }
+.om-list-ul li { padding: 6px 0; border-top: 1px solid var(--line); }
+.om-list-ul li:first-child { border-top: 0; }
+.om-more { margin: 8px 0; }
+.om-more > summary { cursor: pointer; font-weight: 650; padding: 6px 0; }
+.om-bottom { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.om-list { padding: 14px 18px; }
+.om-list > summary { cursor: pointer; }
+.om-full { position: fixed; inset: 0; z-index: 2000; border-radius: 0; padding: 12px; overflow: auto; background: var(--surface); }
+.om-full .om-map, #omCentre:fullscreen .om-map { height: calc(100vh - 130px); }
+#omCentre:fullscreen { background: var(--surface); padding: 12px; overflow: auto; }
+
+/* legend rows (also the layer toggles) */
+.legend-list { display: grid; gap: 2px; }
+.lg { display: grid; grid-template-columns: auto 30px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 36px; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.lg input { min-height: 0; width: 18px; height: 18px; padding: 0; }
+.lg-ic { display: inline-flex; width: 30px; height: 30px; flex: none; }
+.lg-ic svg { width: 100%; height: 100%; }
+.lg-n { color: var(--ink-2); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.lg-t { overflow-wrap: anywhere; }
+
+/* Leaflet markers drawn by WarmLink (no PNG images are used) */
+.wl-marker { background: transparent; border: 0; }
+.wl-marker svg { display: block; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
+.wl-marker:focus-visible { outline: 3px solid var(--amber-500); outline-offset: 2px; border-radius: 50%; }
+.wl-cluster { background: transparent; border: 0; }
+.wl-cluster-in { display: grid; place-items: center; border-radius: 50%; border: 4px solid; background: #fff; color: #0f2342; font: 700 13px var(--font); box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.wl-locality { background: transparent; border: 0; }
+.wl-locality span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font: 600 11px var(--font); color: #44535a; background: rgba(255, 255, 255, .75); padding: 0 4px; border-radius: 3px; pointer-events: none; }
+.leaflet-container { font-family: var(--font); }
+
+/* ------------------------------------------------------------ location dialog */
+#locForm { width: min(560px, calc(100vw - 24px)); }
+.loc-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.loc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.loc-grid label, #locExtra label { display: grid; gap: 4px; font-weight: 600; font-size: 13.5px; margin-top: 8px; }
+.loc-list { display: grid; gap: 10px; }
+.loc-list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+
+/* ------------------------------------------------------------ analytics */
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 10px; }
+.chart-card { margin: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; min-width: 0; }
+.chart-card figcaption { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.bars { width: 100%; height: auto; display: block; }
+.bar-rect { fill: var(--series-1); }
+.bar-rect:hover { fill: var(--pine-900); }
+.ax { font: 10px var(--font); fill: var(--ink-2); }
+.bar > i { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--series-1); }
+.bar.warn > i { background: var(--amber-500); }
+.bar.ok > i { background: var(--series-1); }
+td .bar { margin-top: 3px; min-width: 70px; }
+.num.bad, .bad { color: var(--rust-700); font-weight: 650; }
+
+/* ------------------------------------------------------------ demonstration control */
+.scn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.scn { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); }
+.scn:first-child { border-top: 0; }
+.scn p { margin-top: 2px; }
+
+/* ------------------------------------------------------------ responsive */
+@media (max-width: 900px) {
+  .om-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "centre" "left" "right"; }
+  .om-bottom { grid-template-columns: minmax(0, 1fr); }
+  .om-scroll { max-height: 420px; }
+  .om-map { height: 520px; }
+}
+@media (max-width: 640px) {
+  .om-map { height: 420px; }
+  .om-mini { height: 240px; }
+  .loc-grid { grid-template-columns: 1fr; }
+  .scn { flex-direction: column; align-items: stretch; }
+  .om-tools { width: 100%; }
+  .om-tools .btn { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .leaflet-fade-anim .leaflet-tile, .leaflet-zoom-anim .leaflet-zoom-animated { transition: none !important; } }
+
+/* spacing for the headings inside the Demonstration Control and Analytics cards */
+.card > h3 { margin: 16px 0 8px; }
+.card > h3:first-child { margin-top: 0; }
+.card > .controls { margin: 12px 0; }

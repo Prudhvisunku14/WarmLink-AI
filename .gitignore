@@ -1,0 +1,71 @@
+# --- Databases and operational records (never commit) ---
+*.sqlite*
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# --- Demonstration storage and generated credentials ---
+demo/
+/demo*/
+credentials.txt
+**/credentials.txt
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.aws/
+.aws-sam/
+samconfig.toml
+aws-credentials*
+*secret*
+*.apikey
+
+# --- Private data ---
+partner-private*.csv
+*.csv
+
+# --- Python and virtual environments ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+
+# --- Logs and temporary files ---
+*.log
+*.tmp
+*.bak
+*.swp
+tmp/
+temp/
+.DS_Store
+Thumbs.db
+
+# --- Generated screenshot sets and archives (a small curated set is kept in docs/screenshots/) ---
+UI_Audit*/
+UI_Audit*.zip
+*.zip
+
+# --- Editor / assistant local settings ---
+.claude/
+.vscode/
+.idea/
+
+# --- Road-network data built locally by tools/setup_road_network.py (large; never committed) ---
+data/
+
+# --- Optional routing data and local tools output ---
+*.pbf
+*.osrm*
+*.graph
+osrm-data/

@@ -1,0 +1,13 @@
+Act as the lead engineer for Team BOOMERS. We are building WarmLink AI for the Blanket Run challenge at AWS Winter Hacks. Work in the existing WarmLinkLive project. Read WarmLink_Claude_Prompts.md, README.md, run.py, app/, web/, tests/ and template.yaml. Inspect the current Git changes and preserve our work.
+
+Implement Phase 1 only. Write working code and tests in this turn. Our first screen must answer “Which shelter should I check with tonight?” even when no NGO has yet shared blanket stock.
+
+Keep Python 3.12, the current HTML/CSS/JavaScript interface, SQLite, the private Lambda/DynamoDB option and AWS SAM. Preserve the existing maximum-flow planner and every stock operation. Later phases will identify which open pickup needs a backup by measuring how many assignable blankets would be lost if its driver withdrew.
+
+1. Run the existing tests before editing. Describe the current data flow in five lines, then implement the following.
+2. Extend the existing DUSIB adapter for its three verified Delhi shelter codes. Read the latest dated Night column and up to seven preceding calendar nights. Exclude Day and Average, keep missing values unknown and preserve reported zero. Record source date and fetch time separately.
+3. Show a mobile-friendly coordinator view with a follow-up list, actual latest attendance, change from the median of at least three valid previous nights, and a plain-language reason to check each report. Group missing or stale reports separately. Show Open-Meteo’s dated Delhi forecast as context only. Handle source failure without inventing values.
+4. Keep the operational board separate. Use only team-confirmed counts, shelter requests and volunteer routes. No synthetic records, inferred shortages, fake markers or prefilled quantities. Unknown stock reads “Unreported”. Never modify a real ledger for testing.
+5. Document the architecture, source-to-screen pipeline and acceptance checks. Test desktop and mobile if possible. Verify that loading public data never creates operational records.
+
+Return changed files, exact Windows commands, tests actually run, source dates, failures and remaining gaps. Do not publish, deploy or start Phase 2. If a feed is unreachable, implement and test the unavailable state and clearly say what remains unverified.

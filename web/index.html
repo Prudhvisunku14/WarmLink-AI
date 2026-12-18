@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WarmLink AI · Winter relief coordination</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/geo.css" />
+    <link rel="stylesheet" href="/routes.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div id="demoBanner" class="demo-banner" role="note" hidden></div>
+    <a class="skip" href="#view">Skip to content</a>
+    <div id="site" class="site" hidden></div>
+    <div class="shell" id="app" hidden>
+      <aside id="sidebar" class="sidebar" aria-label="Main navigation">
+        <div class="brand">
+          <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" class="brand-mark">
+            <rect width="34" height="34" rx="9" fill="#f07a1c" />
+            <g stroke="#0f2547" stroke-width="3.4" fill="none" stroke-linecap="round">
+              <path d="M7 12v7a5 5 0 0 0 10 0V9M17 14v5a5 5 0 0 0 10 0v-7" />
+            </g>
+          </svg>
+          <div class="brand-text">
+            <strong>WarmLink <span>AI</span></strong>
+            <small id="roleLabel">Winter relief coordination</small>
+          </div>
+          <button type="button" id="navClose" class="icon-btn only-mobile" aria-label="Close menu"></button>
+        </div>
+        <nav id="nav" aria-label="Dashboard navigation"></nav>
+        <div class="side-foot">
+          <button type="button" id="collapseBtn" class="collapse-btn" aria-controls="sidebar"></button>
+          <div class="side-notes">
+            <p>Coverage: Delhi (NCT)</p>
+            <p id="sideNote">Connecting…</p>
+            <p>Team BOOMERS · AWS Winter Hacks 2026</p>
+          </div>
+        </div>
+      </aside>
+      <div id="scrim" class="scrim" hidden></div>
+      <div class="main">
+        <header class="topbar">
+          <div class="topline">
+            <button type="button" id="menuBtn" class="icon-btn only-mobile" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"></button>
+            <div class="titles">
+              <h1 id="pageTitle">Command Centre</h1>
+              <p id="pageSub" class="muted"></p>
+            </div>
+            <div class="top-buttons">
+              <button type="button" id="bell" class="icon-btn bell" aria-label="Notifications" aria-expanded="false" aria-controls="notif"><span id="bellCount" class="bell-count" hidden></span></button>
+              <button type="button" id="reload" class="btn reload"><span class="reload-text">Reload</span></button>
+              <div class="profile">
+                <button type="button" id="profileBtn" class="btn profile-btn" aria-haspopup="true" aria-expanded="false" aria-controls="profileMenu"><span id="profileInitial" class="avatar" aria-hidden="true"></span><span class="profile-name" id="profileName"></span></button>
+                <div id="profileMenu" class="profile-menu" role="menu" hidden>
+                  <p class="profile-who"><b id="pmName"></b><span id="pmRole" class="muted small"></span><span id="pmEmail" class="muted small"></span></p>
+                  <a role="menuitem" id="pmProfile" href="#profile">Profile and settings</a>
+                  <button type="button" role="menuitem" id="logoutBtn" class="menu-danger">Sign out</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="statusbar">
+            <label class="city"><span class="sr">City</span><span aria-hidden="true" data-icon="pin"></span><select id="citySel" aria-label="City"><option value="delhi">Delhi</option></select></label>
+            <span id="conn" class="conn conn-wait" role="status"><span class="conn-dot" aria-hidden="true"></span><span>Connecting…</span></span>
+            <div id="chips" class="chips" aria-label="Data freshness"></div>
+          </div>
+          <div id="notif" class="notif" role="region" aria-labelledby="notifTitle" hidden></div>
+        </header>
+        <div id="banner" role="alert"></div>
+        <main id="view" tabindex="-1"></main>
+        <footer class="foot">
+          All times IST. Public shelter attendance and weather are context only: they never create
+          blanket stock, requests, volunteers or deliveries. Your role comes from your account, not from this page.
+          Weather data by
+          <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>
+          (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>).
+          Shelter reports by
+          <a href="https://delhishelterboard.in/occupancy-report/index-dt.php" target="_blank" rel="noopener">DUSIB</a>.
+        </footer>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <dialog id="detail" aria-labelledby="detailTitle">
+      <div class="dialog-head">
+        <h2 id="detailTitle"></h2>
+        <button type="button" id="detailClose" class="icon-btn" aria-label="Close details"></button>
+      </div>
+      <div id="detailBody"></div>
+    </dialog>
+
+    <dialog id="edit" aria-labelledby="editTitle">
+      <form id="entry" novalidate>
+        <div class="dialog-head">
+          <h2 id="editTitle"></h2>
+          <button type="button" id="closeForm" class="icon-btn" aria-label="Close form"></button>
+        </div>
+        <p id="formHint" class="hint"></p>
+        <div id="inputs"></div>
+        <div id="common">
+          <label>Acting as (your account code)<input name="by" type="text" maxlength="50" autocomplete="off" readonly /></label>
+          <small class="help">Taken from your signed-in account. The server records it; it cannot be changed here.</small>
+          <label class="tick"><input type="checkbox" name="confirmed" /><span id="attest"></span></label>
+        </div>
+        <div id="formError" role="alert"></div>
+        <p id="revNote" class="muted small"></p>
+        <div class="form-actions">
+          <button type="button" id="cancelForm" class="btn">Cancel</button>
+          <button type="submit" id="save" class="btn primary">Confirm</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="pform" aria-labelledby="pformTitle">
+      <form id="pentry" novalidate>
+        <div class="dialog-head">
+          <h2 id="pformTitle"></h2>
+          <button type="button" id="pformClose" class="icon-btn" aria-label="Close form"></button>
+        </div>
+        <p id="pformHint" class="hint"></p>
+        <div id="pformInputs"></div>
+        <label class="tick"><input type="checkbox" name="confirmed" /><span id="pformAttest"></span></label>
+        <div id="pformError" role="alert"></div>
+        <div class="form-actions">
+          <button type="button" id="pformCancel" class="btn">Cancel</button>
+          <button type="submit" id="pformSave" class="btn primary">Confirm</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="dmForm" aria-labelledby="dmTitle">
+      <form id="dmEntry" novalidate>
+        <div class="dialog-head">
+          <h2 id="dmTitle"></h2>
+          <button type="button" id="dmClose" class="icon-btn" aria-label="Close form"></button>
+        </div>
+        <p id="dmHint" class="hint"></p>
+        <div id="dmInputs" class="dm-inputs"></div>
+        <label class="tick" id="dmAttestRow"><input type="checkbox" name="attested" /><span id="dmAttest"></span></label>
+        <div id="dmError" class="err" role="alert"></div>
+        <div class="form-actions">
+          <button type="button" id="dmCancel" class="btn">Cancel</button>
+          <button type="submit" id="dmSave" class="btn primary">Confirm</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="locForm" aria-labelledby="locTitle">
+      <form id="locEntry" novalidate>
+        <div class="dialog-head">
+          <h2 id="locTitle"></h2>
+          <button type="button" id="locClose" class="icon-btn" aria-label="Close form"></button>
+        </div>
+        <p id="locHint" class="hint"></p>
+        <div class="loc-actions"><button type="button" id="locGeo" class="btn">Use my current location</button><span id="locGeoNote" class="muted small" role="status"></span></div>
+        <div id="locMap" class="om-map om-picker" role="application" aria-label="Map of Delhi. Press the map to place the position, or drag the pin. You can also type the coordinates below."></div>
+        <div class="loc-grid">
+          <label>Latitude<input name="lat" inputmode="decimal" autocomplete="off" placeholder="28.6139"></label>
+          <label>Longitude<input name="lon" inputmode="decimal" autocomplete="off" placeholder="77.2090"></label>
+        </div>
+        <div id="locExtra"></div>
+        <label class="tick"><input type="checkbox" name="confirm" /><span id="locAttest"></span></label>
+        <div id="locError" class="err" role="alert"></div>
+        <div class="form-actions">
+          <button type="button" id="locClear" class="btn" hidden>Remove my location</button>
+          <button type="button" id="locCancel" class="btn">Cancel</button>
+          <button type="submit" id="locSave" class="btn primary">Save location</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="confirm" aria-labelledby="confirmTitle">
+      <div class="dialog-head"><h2 id="confirmTitle">Please confirm</h2></div>
+      <p id="confirmText"></p>
+      <div class="form-actions">
+        <button type="button" id="confirmNo" class="btn">Cancel</button>
+        <button type="button" id="confirmYes" class="btn primary">Confirm</button>
+      </div>
+    </dialog>
+  </body>
+</html>
