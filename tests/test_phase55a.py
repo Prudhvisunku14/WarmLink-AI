@@ -577,7 +577,13 @@ class HttpAccess(unittest.TestCase):
 
     def register(self, role, **fields):
         c = self.client()
-        return c, c.post("/api/auth/register", {"role": role, **fields})
+        out = c.post("/api/auth/register", {"role": role, **fields})
+        if role == "volunteer" and out[0] == 201 and out[2].get("status") == "pending":
+            # Phase 5B.2: a volunteer starts pending until the contact is confirmed, and this installation has no confirmation service.
+            # These tests are about access control, so the Duty Officer approves the volunteer the way the Approval Requests screen does.
+            vid = next(a["id"] for a in self.officer.get("/api/officer/directory")[2]["pending"] if a["code"] == fields["display_name"])
+            self.officer.post("/api/officer/decision", {"account_id": vid, "decision": "approve"})
+        return c, out
 
     def test_supplier_flow_pending_then_approved(self):
         c, (status, _, body) = self.register("supplier", **supplier_fields(email="flow-s@example.invalid", org_name="FIX Flow Org", org_code="FIX-FLOW"))

@@ -98,3 +98,17 @@ py -3.12 tools\osrm_docker.py stop car
 ## 6. Reporting a problem
 
 Note the page, the role, the mode (Demo or Live), the scenario letter if any, and what the screen said. Do not paste passwords or `demo\credentials.txt` into a report.
+
+## Phase 5B.2: what to try
+
+All of this is simulated in Demo Mode (`.\start_demo.bat`); nothing is sent anywhere.
+
+1. Sign in as the Duty Officer, open **Approval Automation**, then **Simulated scenarios**. Run *Verified supplier (auto)* and *Unknown supplier*: the first is approved, the second waits for you, and each shows every rule and the reason.
+2. In **Decisions**, open a pending supplier, choose **Approve (override)** and note that it needs a reason; then open an automatic approval and **Revoke** it.
+3. Run *Authorised shelter request*, then *Duplicate request*, then *Pending report* and *Urgent report*: a citizen report is never approved as demand, and an urgent one is escalated, not rejected.
+4. Run *Automatic pickup opportunity*: an UNCLAIMED pickup appears. No volunteer holds it until one claims it.
+5. Run *Delivery with one-time codes*, *Partial delivery* and *Failed verification* to see single-use, replay-safe and locked codes.
+6. As a volunteer with an active delivery, open **Active Delivery** to see the handover code; as the supplier, enter it in **Handover Confirmation**.
+7. To go back to the Phase 5B.1 behaviour: start with `WARMLINK_AUTOMATION=off`.
+
+Checks: `py -3.12 -X utf8 -B -m unittest tests.test_phase5b2_rules tests.test_phase5b2` and, with Chrome or Edge installed, `py -3.12 -X utf8 -B tools\browser_phase5b2.py` (one browser run at a time).

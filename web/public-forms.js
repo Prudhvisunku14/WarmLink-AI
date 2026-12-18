@@ -292,7 +292,11 @@ function success(kind, d) {
   if (kind === "report") {
     return `<main id="siteMain" tabindex="-1" class="pub"><div class="wrap narrow"><div class="card success-card"><span class="ok-mark">${icon("check")}</span><h1>Report received</h1>
       <p>${safe(d.message)}</p><p>Reference <b class="ref">${safe(d.reference)}</b></p>
-      <p class="muted small">There is no tracking page for reports. If someone is in immediate danger, call 112.</p><p><a class="btn primary" href="#home">Back to home</a></p></div></div></main>`;
+      ${d.tracking_token ? `<dl class="ref-list"><div><dt>Tracking code</dt><dd class="ref" id="trk">${safe(d.tracking_token)}</dd></div></dl>
+        <p class="muted small">Keep the reference and this code to see the status of your report. It is shown only here. ${safe(d.track_note || "")}</p>
+        <div class="controls"><a class="btn primary" href="#track/${safe(d.reference)}.${safe(d.tracking_token)}">Check status now</a></div>`
+        : `<p class="muted small">There is no tracking page for this report. If someone is in immediate danger, call 112.</p>`}
+      <p class="muted small">If someone is in immediate danger, call 112.</p><p><a class="btn" href="#home">Back to home</a></p></div></div></main>`;
   }
   const link = d.token ? `${location.origin}/#track/${d.reference}.${d.token}` : "";
   return `<main id="siteMain" tabindex="-1" class="pub"><div class="wrap narrow"><div class="card success-card"><span class="ok-mark">${icon("check")}</span><h1>Request received</h1>
@@ -308,7 +312,24 @@ function success(kind, d) {
 
 // ------------------------------------------------------------------ tracking
 const money = (n) => (n === null || n === undefined ? "—" : num(n));
+let lastTrack = { reference: "", token: "" };
+// Receipt codes for loads on their way to this shelter. The shelter gives a code to the volunteer only after counting what was handed over.
+function deliveriesView(d) {
+  if (!d.deliveries || !d.deliveries.length) return "";
+  const rows = d.deliveries.map((x) => `<li class="dl-code"><div><b>Delivery ${safe(x.delivery)}</b> <span class="muted small">${num(x.in_transit)} blankets on the way${x.received_so_far ? ` · ${num(x.received_so_far)} already received` : ""}</span></div>
+    ${x.dispute ? `<p class="small"><b>A problem was reported.</b> A Duty Officer is reviewing it, so receipt is paused.</p>`
+      : x.locked ? `<p class="small"><b>This code is locked</b> after too many wrong attempts. Ask the Duty Officer to issue a new one.</p>`
+      : `<p>Receipt code: <b class="ref code-big" data-receipt-code="${safe(x.delivery)}">${safe(x.code)}</b> <span class="muted small">expires ${when(x.expires)}</span></p>`}
+    <details class="small"><summary>Report a problem with this delivery</summary><form class="dispute-form" data-delivery="${safe(x.delivery)}" novalidate>
+      <label>What is wrong?<textarea name="reason" rows="2" maxlength="300" required></textarea></label><button type="submit" class="btn">Report a problem</button><p class="small" role="status"></p></form></details></li>`).join("");
+  return `<h3>Deliveries on their way</h3><div class="notice-card" role="note">${icon("info")}<div><strong>Count first, then give the code.</strong><p class="small">${safe(d.delivery_note || "")}</p></div></div><ul class="plain-list">${rows}</ul>`;
+}
 function trackView(d) {
+  if (d.kind === "citizen_report") {
+    return `<div class="card track-card"><div class="track-head"><div><p class="eyebrow">Report ${safe(d.reference)}</p><h2>Report of people who may need help</h2></div><span class="status-pill tone-blue">${safe(d.status_label)}</span></div>
+      <p class="small">Submitted ${when(d.submitted)}</p><h3>Timeline</h3><ol class="timeline">${d.timeline.map((t) => `<li><span class="dot" aria-hidden="true"></span><div><b>${safe(t.label)}</b><br><span class="muted small">${when(t.time)}</span></div></li>`).join("")}</ol>
+      <p class="muted small">${safe(d.note)}</p></div>`;
+  }
   const tone = STATUS_TONE[d.status] || "grey";
   const p = d.progress;
   const progress = p ? `<div class="prog-grid" role="list">${[["Confirmed", p.confirmed], ["Outstanding", p.outstanding], ["Reserved", p.reserved], ["In transit", p.in_transit], ["Delivered and verified", p.delivered]]
@@ -320,12 +341,14 @@ function trackView(d) {
     <p class="small">Requested ${money(d.requested)} blankets · needed by ${when(d.needed_by)} · submitted ${when(d.submitted)}</p>${progress}
     ${d.valid_until ? `<p class="small muted">Verified requirement valid until ${when(d.valid_until)}.</p>` : ""}
     <h3>Timeline</h3><ol class="timeline">${d.timeline.map((t) => `<li><span class="dot" aria-hidden="true"></span><div><b>${safe(t.label)}</b>${t.note ? `<p class="small">${safe(t.note)}</p>` : ""}<span class="muted small">${when(t.time)}</span></div></li>`).join("")}</ol>
+    ${deliveriesView(d)}
     <p class="muted small">${safe(d.note)}</p></div>`;
 }
 
 async function lookup(reference, token) {
   $("trackResult").innerHTML = `<div class="skeleton-block" aria-busy="true">Checking…</div>`;
   const r = await post("/api/public/track", { reference: reference.trim().toUpperCase(), token: token.trim() });
+  lastTrack = { reference: reference.trim().toUpperCase(), token: token.trim() };
   if (r.status === 200) { $("trackResult").innerHTML = trackView(r.data); return; }
   const wait = r.status === 429 && r.retry ? ` Try again in about ${Math.max(1, Math.ceil(Number(r.retry) / 60))} minute(s).` : "";
   $("trackResult").innerHTML = "";
@@ -361,6 +384,14 @@ export function initPublicForms() {
   const site = $("site");
   site.addEventListener("submit", (e) => {
     if (e.target.id === "pubForm") { e.preventDefault(); submitForm(e.target); }
+    if (e.target.classList?.contains("dispute-form")) {
+      e.preventDefault();
+      const f = e.target, note = f.querySelector("p[role=status]");
+      post("/api/public/dispute", { ...lastTrack, delivery: f.dataset.delivery, reason: f.elements.reason.value }).then((r) => {
+        note.textContent = r.status === 201 ? r.data.message : (r.data.error || "It could not be sent.");
+        if (r.status === 201) lookup(lastTrack.reference, lastTrack.token);
+      });
+    }
     if (e.target.id === "trackForm") {
       e.preventDefault();
       const f = e.target; $("pubError").textContent = "";

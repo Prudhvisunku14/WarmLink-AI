@@ -54,3 +54,7 @@ See [demo-data-generation.md](demo-data-generation.md) for the full table. In sh
 *Demonstration Control → Reset the simulated operations* (confirmation required) rebuilds only `demo\board.sqlite` and `demo\demand.sqlite` from the deterministic seed, relative to the current time. Accounts are kept. Live data is never touched.
 
 Related: [demo-scenarios.md](demo-scenarios.md), [geographical-intelligence.md](geographical-intelligence.md), [phase5A-report.md](phase5A-report.md).
+
+## Approval automation in Demo Mode (Phase 5B.2)
+
+Demo Mode also runs the approval engine against simulated records, keeps its evaluations and audit trail in a separate demonstration `approvals.sqlite`, defaults dispatch to *post unclaimed pickups* (Live defaults to *recommend*), and uses a simulated outbox for contact codes so nothing is sent. The Approval Automation screen shows a Demo Mode banner and every record it creates is labelled SIMULATED. See [automated approval engine](automated-approval-engine.md).

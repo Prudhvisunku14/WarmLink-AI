@@ -3,7 +3,7 @@
 // and the three ways in. A role is never chosen here; it comes from the account.
 import { $, safe, day, hour, num, temp, icon } from "./util.js";
 import { S } from "./store.js";
-import { A, login, register } from "./auth.js";
+import { A, login, register, verifyContact } from "./auth.js";
 import { publicOrigin, skeleton } from "./components.js";
 import { requestPage, reportPage, trackPage, confirmPage, mountPublic, initPublicForms } from "./public-forms.js";
 
@@ -188,6 +188,7 @@ function registerPage(role, token) {
       <label>Organisation type<select name="org_type" required>${opts(ORG_TYPES)}</select></label>
       ${f("org_code", "Organisation code", 'maxlength="50" autocomplete="off" required', "A short code you choose, for example your registered abbreviation. Letters, numbers and . _ ( ) - / only.")}`)
       + group("Collection information", f("collection_area", "Collection area", 'maxlength="80" autocomplete="off" required', "A neighbourhood or locality. Do not enter a phone number or email."))
+      + group("Enrolment code (optional)", f("enrolment_code", "Enrolment code", 'maxlength="40" autocomplete="off" spellcheck="false"', "Only if a Duty Officer already verified your organisation and gave you a single-use code (it starts with ENR-). With a valid code your account can be approved automatically. Without one, a Duty Officer reviews your application. A matching organisation name alone is never proof."))
       + creds;
   } else if (role === "volunteer") {
     fields = group("Personal identification", f("display_name", "Display name or code", 'maxlength="50" autocomplete="off" required', "Shown on assignments. Use a name or code, never a phone number or email."))
@@ -209,6 +210,17 @@ function registerPage(role, token) {
     <p class="muted small">Already registered? <a href="#login/${role}">Log in</a></p>
     <p class="small"><a href="#home">${icon("arrow", "back")} Back to home</a></p>
   </form>`);
+}
+
+// Volunteer contact confirmation: the one-time code sent to the registered address. In Demo Mode the code is SIMULATED and shown here.
+function contactPage(email, c, message) {
+  const sim = c.shown_code ? `<div class="notice-card" role="note">${icon("info")}<div><strong>SIMULATED: no email was sent.</strong><p class="small">${safe(c.note || "")} Demonstration code: <b class="ref" id="simCode">${safe(c.shown_code)}</b></p></div></div>` : "";
+  return `${header()}<main id="siteMain" tabindex="-1"><div class="auth-wrap"><form id="contactForm" class="auth-card" data-email="${safe(email)}" novalidate><span class="ok-mark">${icon("check")}</span><h1>Confirm your contact details</h1>
+    <p>${safe(message)}</p>${sim}
+    <label>Confirmation code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required></label>
+    <div id="authError" role="alert" class="form-error"></div>
+    <button type="submit" class="btn primary full" id="authSubmit">Confirm and activate</button>
+    <p class="muted small">Registering does not make you available for pickups. After signing in you register a shift on the Availability screen.</p></form></div></main>${footer()}`;
 }
 
 function done(role, message) {
@@ -307,6 +319,7 @@ async function submit(form) {
     const body = { ...v, role };
     if (role === "volunteer") body.capacity = Number(v.capacity);
     const r = await register(body);
+    if (r.status === 201 && role === "volunteer" && r.data.status === "pending" && r.data.contact?.available) { $("site").innerHTML = contactPage(v.email.trim(), r.data.contact, r.data.message); return; }
     if (r.status === 201) { $("site").innerHTML = done(role, r.data.message); return; }
     fail(r.data.error || "Could not create the account.", fieldFor(r.data.reason, role));
   } finally {
@@ -317,7 +330,19 @@ async function submit(form) {
 
 export function initSite() {
   initPublicForms();
-  $("site").addEventListener("submit", (e) => { if (e.target.id === "authForm") { e.preventDefault(); submit(e.target); } });
+  $("site").addEventListener("submit", async (e) => {
+    if (e.target.id === "authForm") { e.preventDefault(); submit(e.target); }
+    if (e.target.id === "contactForm") {
+      e.preventDefault();
+      const code = e.target.elements.code.value.trim();
+      if (!code) { $("authError").textContent = "Enter the confirmation code."; return; }
+      $("authSubmit").disabled = true;
+      const r = await verifyContact({ email: e.target.dataset.email, code });
+      if (r.status === 200) { $("site").innerHTML = done("volunteer", r.data.message); return; }
+      $("authSubmit").disabled = false;
+      $("authError").textContent = r.data.error || "That code was not accepted.";
+    }
+  });
   $("site").addEventListener("focusout", (e) => { if (e.target.closest?.("#authForm") && e.target.willValidate && e.target.value !== "") mark(e.target); });
   $("site").addEventListener("input", (e) => { if (e.target.getAttribute?.("aria-invalid")) mark(e.target); });
   $("site").addEventListener("change", (e) => {

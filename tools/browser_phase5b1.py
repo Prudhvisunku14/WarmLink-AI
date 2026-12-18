@@ -30,12 +30,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import browser_auth  # noqa: E402
 import browser_check as bc  # noqa: E402
 import demo  # noqa: E402
+import invariants  # noqa: E402
 import bc_common  # noqa: E402
+import clockshim  # noqa: E402
 from bc_common import check, get_json, results  # noqa: E402
 from browser_demo import credentials  # noqa: E402
 from browser_routes import WIDTHS, all_credentials  # noqa: E402
 
-TRIP_VOLUNTEER = "dv-031"   # the demonstration volunteer with a linked account to whom the plan gives a three-stop trip
+TRIP_VOLUNTEER = "dv-031"   # the demonstration volunteer to whom the plan gives a three-stop trip (given a test-only account below)
 TRIP_PICKUPS = ("PK-00216SD6", "PK-00219SD6", "PK-00212SD6")   # its three loads, from one collection point
 PAIR = ["PK-00217SD6", "PK-00221SD6"]                           # two loads from a collection point that has a supplier account
 
@@ -56,6 +58,10 @@ def run(app, dbg, out, demo_dir):
     creds = credentials(demo_dir / "credentials.txt")
     by_code = all_credentials(demo_dir / "credentials.txt")
     stores = demo.Stores(demo.prepare(demo_dir))
+    # Which demonstration volunteers have sign-in accounts follows the time the world was built, so this check does not rely on any of them: it
+    # gives the trip volunteer its own account in the temporary demonstration store, with a password that exists only in this process.
+    if TRIP_VOLUNTEER not in by_code:
+        by_code[TRIP_VOLUNTEER] = bc_common.test_volunteer_account(stores, TRIP_VOLUNTEER)
     hub_names = [h["name"] for h in stores.store.get()["hubs"].values()]
 
     tab = json.load(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{dbg}/json/new?about:blank", method="PUT")))
@@ -100,6 +106,10 @@ def run(app, dbg, out, demo_dir):
     def submit_officer(reason="Duty Officer decision during the browser check"):
         ui.fill("entry", {"reason": reason, "confirmed": True})
         ui.submit("entry")
+
+    def otp(unit, stage):
+        """The live one-time code, read from the temporary demonstration store (what the party's own screen shows)."""
+        return stores.approvals.otp_code(stores.approvals.otp_ensure(unit, stage))
 
     def submit_portal(values=None):
         ev("(() => { const f = document.getElementById('pentry'); const v = %s; for (const [k, x] of Object.entries(v)) f.elements[k].value = x; f.elements.confirmed.checked = true; f.requestSubmit(); })()" % json.dumps(values or {}))
@@ -224,22 +234,118 @@ def run(app, dbg, out, demo_dir):
     ui.viewport(1440, 900)
     ui.goto("#active")
     wait_for("!!document.querySelector('[data-v=trip-pick]')", 15)
+    trip_loads = sorted((t for t in doc()["trips"].values() if t.get("journey")), key=lambda t: t.get("seq", 1))
+    jid = trip_loads[0]["journey"]
+    trip_hub, trip_total = trip_loads[0]["hub"], sum(t["qty"] for t in trip_loads)
+    stock_before = doc()["hubs"][trip_hub]["quantity"]
+    # collection is a two-party, one-time-code step: the volunteer SHOWS a code, the owning supplier types it, and the goods move only when both agree
     click("[data-v=trip-pick]")
-    check("collecting the whole trip asks for one confirmation", wait_for("document.getElementById('pform').open", 5) and count("#pformInputs .mt-stops li") == 3)
+    check("collecting the whole trip opens the code form with a six-digit handover code and the quantity received",
+          wait_for("document.getElementById('pform').open", 5) and wait_for("/^\\d{6}$/.test((document.querySelector('#pformInputs [data-handover-code]')?.innerText || '').trim())", 20) and exists("#pentry [name=quantity]"))
+    shown = text("#pformInputs [data-handover-code]").strip()
+    check("the code on the volunteer's screen is the live code for this trip and is not stored in clear",
+          otp(jid, "handover") == shown and shown not in [str(v) for r in stores.approvals.read("SELECT * FROM otp") for v in r.values()])
+    before = version()
     submit_portal()
-    check("collection moves every stop to in transit", wait_for("document.querySelectorAll('#vrTrip [data-v=receive]').length >= 1", 20))
-    moving = [t for t in doc()["trips"].values() if t.get("journey") and t["state"] == "moving"]
-    check("all three loads are recorded as collected in one step", len(moving) == 3)
-    first = ev("document.querySelector('#vrTrip [data-v=receive]').dataset.stop")
-    click("#vrTrip [data-v=receive]")
-    check("a receipt is confirmed for one stop at a time", wait_for("document.getElementById('pform').open", 5))
-    submit_portal()
-    check("the first stop is finished and the next becomes the destination", wait_for("document.querySelectorAll('#vrTrip .vr-stoplist li.done').length === 1", 20))
-    check("the second stop is marked as the next destination", "next destination" in text("#vrTrip"))
+    check("the volunteer's confirmation alone does not move the goods", wait_for("!document.getElementById('pform').open", 15) and not [t for t in doc()["trips"].values() if t.get("journey") and t["state"] != "reserved"])
+    check("nothing was written to the ledger yet", version() == before and doc()["hubs"][trip_hub]["quantity"] == stock_before)
+    ui.logout()
+
+    supplier = by_code.get((stores.auth.get(stores.auth.owner_of("hub", trip_hub)).code.casefold())) if stores.auth.owner_of("hub", trip_hub) else None
+    if supplier is None:
+        supplier = bc_common.test_supplier_account(stores, trip_hub)
+    check("the owning supplier signs in", ui.login("supplier", supplier))
+    ui.goto("#handover")
+    check("Handover Confirmation lists the trip as one handover", wait_for("document.querySelectorAll('[data-p=trip-handover]').length === 1", 30))
+    check("the supplier's screen does not show the volunteer's code", not exists("#view [data-handover-code]") and shown not in ev("document.body.innerText"))
+    click("[data-p=trip-handover]")
+    check("the supplier is asked for the volunteer's code and the quantity handed over", wait_for("document.getElementById('pform').open", 5) and exists("#pentry [name=code]") and exists("#pentry [name=quantity]"))
+    wrong = "000000" if shown != "000000" else "111111"
+    submit_portal({"code": wrong})
+    check("an incorrect code is refused with a plain message and the page stays signed in", wait_for("(document.getElementById('pformError')?.innerText || '').toLowerCase().includes('not correct')", 15) and exists("#pform[open]"))
+    check("nothing moved after the incorrect code", not [t for t in doc()["trips"].values() if t.get("journey") and t["state"] != "reserved"] and doc()["hubs"][trip_hub]["quantity"] == stock_before)
+    submit_portal({"code": shown})
+    check("the right code completes the handover", wait_for("!document.getElementById('pform').open", 20))
+    moved = [t for t in doc()["trips"].values() if t.get("journey") == jid and t["state"] == "moving"]
+    check("all three loads are recorded as collected in one step", len(moved) == 3)
+    check("the collection point's stock fell by exactly the trip total, once", doc()["hubs"][trip_hub]["quantity"] == stock_before - trip_total, f"{stock_before} -> {doc()['hubs'][trip_hub]['quantity']} (trip {trip_total})")
+    check("the ledger still satisfies every invariant", invariants.check(doc()) == [])
+    ui.logout()
+
+    check("the volunteer signs in again", ui.login("volunteer", vol))
+    ui.goto("#active")
+    check("every stop now offers a code-based receipt", wait_for("document.querySelectorAll('#vrTrip [data-v=receive]').length >= 1", 30))
+    first = trip_loads[0]
+    d1, q1 = first["id"], first["qty"]
+
+    def open_receipt(delivery):
+        ui.goto("#active")
+        wait_for(f"!!document.querySelector('#vrTrip [data-v=receive][data-stop={json.dumps(delivery)}]')", 20)
+        click(f"#vrTrip [data-v=receive][data-stop={json.dumps(delivery)}]")
+        return wait_for("document.getElementById('pform').open", 5) and exists("#pentry [name=code]")
+
+    def attempt(code, qty=None):
+        ev("document.getElementById('pformError').innerHTML = ''")
+        submit_portal({"code": code, **({"quantity": qty} if qty is not None else {})})
+        return wait_for("!document.getElementById('pform').open || (document.getElementById('pformError')?.innerText || '').length > 0", 15)
+
+    # stop 1: an incorrect code, a partial receipt, the spent code, and the code that replaces it
+    check("the first stop's receipt form asks for the shelter's code and the quantity", open_receipt(d1))
+    r1, part = otp(d1, "receipt"), max(1, q1 // 2)
+    attempt("000000" if r1 != "000000" else "111111")
+    check("an incorrect shelter code is refused", "not correct" in text("#pformError").lower() and exists("#pform[open]"))
+    check("the refusal changed nothing", next(t for t in doc()["trips"].values() if t["id"] == d1).get("delivered", 0) == 0)
+    attempt(r1, part)
+    check("a partial receipt is accepted", not exists("#pform[open]"))
+    t_now = next((t for t in doc()["trips"].values() if t["id"] == d1), None)
+    check("the ledger shows exactly the partial quantity delivered and the rest still carried", t_now is not None and t_now.get("delivered") == part and t_now["state"] == "moving", json.dumps(t_now)[:200])
+    check("a partial receipt gives the shelter a new code", otp(d1, "receipt") != r1)
+    left1 = q1 - part
+    check("the first stop's receipt form opens again for the rest", open_receipt(d1))
+    replay_qty = left1 - 1 if left1 > 1 else left1
+    attempt(r1, replay_qty)
+    check("the spent code cannot be replayed with another quantity", "already used" in text("#pformError").lower() and exists("#pform[open]"), text("#pformError"))
+    check("the replay changed nothing", next(t for t in doc()["trips"].values() if t["id"] == d1).get("delivered") == part)
+    attempt(otp(d1, "receipt"), left1)
+    check("the new code finishes the first stop", not exists("#pform[open]"))
+    check("the first stop is in the history exactly once and the whole quantity is delivered",
+          sum(1 for h in doc()["history"] if h["id"] == d1) == 1 and sum(h.get("delivered", 0) for h in doc()["history"] if h["id"] == d1) == q1)
+    check("the finished stop no longer holds a load", not [t for t in doc()["trips"].values() if t["id"] == d1])
     left = [t for t in doc()["trips"].values() if t.get("journey") and t["state"] == "moving"]
     check("the other two loads are still carried", len(left) == 2)
-    done = [t for t in doc()["trips"].values() if t.get("id") == first]
-    check("the finished stop no longer holds a load", not done or done[0]["state"] != "moving")
+    check("the ledger still satisfies every invariant after the receipts", invariants.check(doc()) == [])
+
+    # stop 2: a code that has expired is refused; an officer issues a fresh one
+    d2 = trip_loads[1]["id"]
+    check("the second stop's receipt form opens", open_receipt(d2))
+    r2 = otp(d2, "receipt")
+    with stores.approvals.tx() as db:   # the temporary demonstration store only: age the code past its expiry
+        db.execute("UPDATE otp SET expires='2000-01-01T00:00:00+05:30' WHERE unit=? AND stage='receipt' AND used_at IS NULL", (d2,))
+    attempt(r2, trip_loads[1]["qty"])
+    check("an expired code is refused with a plain message", "expired" in text("#pformError").lower(), text("#pformError"))
+    check("the expired code changed nothing", next(t for t in doc()["trips"].values() if t["id"] == d2).get("delivered", 0) == 0)
+    ev("document.getElementById('pformCancel').click()")
+    ui.logout()
+    bc_common.api_login(app, creds["duty_officer"]["email"], creds["duty_officer"]["password"])
+    reissued = bc_common.officer_post(app, "/api/automation/otp/reissue", {"unit": d2, "stage": "receipt", "reason": "Code expired before the shelter was reached (browser check)"})
+    check("an officer reissues the expired code, and the old one is dead", reissued.get("reissued") is True and otp(d2, "receipt") != r2)
+
+    # stop 3: five wrong codes lock the step, and then even the right code is refused
+    d3 = trip_loads[2]["id"]
+    check("the volunteer signs in for the third stop", ui.login("volunteer", vol))
+    check("the third stop's receipt form opens", open_receipt(d3))
+    r3 = otp(d3, "receipt")
+    bad = "000000" if r3 != "000000" else "111111"
+    for n in range(1, 5):
+        attempt(bad, trip_loads[2]["qty"])
+        check(f"wrong attempt {n} is refused as not correct", "not correct" in text("#pformError").lower(), text("#pformError"))
+    attempt(bad, trip_loads[2]["qty"])
+    check("the fifth wrong attempt locks the step", "locked" in text("#pformError").lower(), text("#pformError"))
+    attempt(r3, trip_loads[2]["qty"])
+    check("the right code is refused once the step is locked", "locked" in text("#pformError").lower() and exists("#pform[open]"), text("#pformError"))
+    check("the locked step changed nothing", next(t for t in doc()["trips"].values() if t["id"] == d3).get("delivered", 0) == 0)
+    ev("document.getElementById('pformCancel').click()")
+    check("no JavaScript errors in the volunteer and supplier views", ev("JSON.stringify(window.__errs)") == "[]", ev("JSON.stringify(window.__errs)"))
     ui.logout()
 
     # ================================================================ officer: the trip is visible; a withdrawal produces a revised plan
@@ -411,11 +517,32 @@ def run(app, dbg, out, demo_dir):
         ui.viewport(1440, 900)
         ui.goto("#handover")
         wait_for("document.querySelectorAll('[data-p=trip-handover]').length === 1", 20)
+        pair_jid = jid
+        pair_loads = [t for t in doc()["trips"].values() if t.get("journey") == pair_jid]
+        pair_hub, pair_total = pair_loads[0]["hub"], sum(t["qty"] for t in pair_loads)
+        pair_stock = doc()["hubs"][pair_hub]["quantity"]
+        pair_code = otp(pair_jid, "handover")
         click("[data-p=trip-handover]")
-        check("confirming handover lists both loads and asks once", wait_for("document.getElementById('pform').open", 5) and count("#pformInputs .mt-stops li") == 2)
+        check("confirming handover asks for the volunteer's code and the total quantity of the two loads", wait_for("document.getElementById('pform').open", 5)
+              and exists("#pentry [name=code]") and ev("document.querySelector('#pentry [name=quantity]').value") == str(pair_total))
+        submit_portal({"code": "000000" if pair_code != "000000" else "111111"})
+        check("an incorrect volunteer code is refused", wait_for("(document.getElementById('pformError')?.innerText || '').toLowerCase().includes('not correct')", 15))
+        submit_portal({"code": pair_code})
+        check("the supplier's confirmation is recorded", wait_for("!document.getElementById('pform').open", 20))
+        check("the goods have NOT moved yet: the volunteer must confirm the same quantity", sum(1 for t in doc()["trips"].values() if t.get("journey") == pair_jid and t["state"] == "reserved") == 2
+              and doc()["hubs"][pair_hub]["quantity"] == pair_stock)
+        ui.logout()
+        carrier = by_code.get(assigned) or bc_common.test_volunteer_account(stores, assigned)
+        check("the assigned volunteer signs in", ui.login("volunteer", carrier))
+        ui.goto("#active")
+        wait_for("!!document.querySelector('[data-v=trip-pick]')", 30)
+        click("[data-v=trip-pick]")
+        wait_for("document.getElementById('pform').open", 5)
         submit_portal()
-        check("the supplier's confirmation collects both loads in one step", wait_for("document.querySelectorAll('[data-p=trip-handover]').length === 0", 20))
-        check("both deliveries are in transit", sum(1 for t in doc()["trips"].values() if t.get("journey") == jid and t["state"] == "moving") == 2)
+        check("the volunteer's matching confirmation collects both loads in one step", wait_for("!document.getElementById('pform').open", 20)
+              and sum(1 for t in doc()["trips"].values() if t.get("journey") == pair_jid and t["state"] == "moving") == 2)
+        check("the collection point's stock fell by exactly the trip total, once", doc()["hubs"][pair_hub]["quantity"] == pair_stock - pair_total, f"{pair_stock} -> {doc()['hubs'][pair_hub]['quantity']} (trip {pair_total})")
+        check("the ledger still satisfies every invariant", invariants.check(doc()) == [])
         check("no JavaScript errors in the supplier view", ev("JSON.stringify(window.__errs)") == "[]", ev("JSON.stringify(window.__errs)"))
         ui.logout()
 
@@ -461,7 +588,8 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="warmlink-5b1-check-"))
     demo_dir = work / "demo"
     port = bc.free_port()
-    server = subprocess.Popen([sys.executable, "-X", "utf8", "-B", str(ROOT / "run.py"), "--demo", "--demo-dir", str(demo_dir), "--offline", "--map-tiles", "none", "--port", str(port)],
+    # The server's clock reads 11:00 IST today, so the demonstration world (pickup windows, shifts, deadlines) is the same at any hour of the day.
+    server = subprocess.Popen([sys.executable, "-X", "utf8", "-B", str(ROOT / "tools" / "clockshim.py"), clockshim.today_at_eleven(), str(ROOT / "run.py"), "--demo", "--demo-dir", str(demo_dir), "--offline", "--map-tiles", "none", "--port", str(port)],
                               cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "WARMLINK_REGISTER_LIMIT": "200"})
     dbg = bc.free_port()
     profile = tempfile.mkdtemp(prefix="warmlink-cdp-")

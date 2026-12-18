@@ -54,12 +54,13 @@ WarmLink AI keeps **public information** and **team-confirmed operations** stric
 * **Multi-stop trips**, **volunteer criticality and backups**, **dynamic reallocation**, a read-only **What-If Simulator**.
 * Optional **real road routing** from OpenStreetMap, computed locally.
 * A **Demo Mode** with 26 scenarios (A to Z) whose results come from the real engine, kept apart from Live Mode.
+* **Approval automation** (Phase 5B.2): explicit, explainable rules approve a record on its own only when independent proof exists, and send everything else to a Duty Officer with the reasons. One-time codes confirm handovers and receipts. Every decision can be reviewed, overridden or revoked.
 
 ## Roles
 
 | Role | Can do |
 |---|---|
-| **Duty Officer** | Command Centre, shelter intelligence, approve suppliers and volunteers, verify requests, assign and reallocate deliveries (with a recorded reason), Route Intelligence, backups, What-If, map, audit trail |
+| **Duty Officer** | Command Centre, shelter intelligence, Approval Automation (review, override, revoke), approve suppliers and volunteers, verify requests, assign and reallocate deliveries (with a recorded reason), Route Intelligence, backups, What-If, map, audit trail |
 | **Supplier** | Register collection points, record and verify stock, post pickups, confirm handover (own stock only) |
 | **Volunteer** | Set availability and shift location, see coarse distance bands before claiming, claim a pickup or a recommended trip, follow ordered stops, confirm delivery |
 
@@ -115,6 +116,10 @@ Each open pickup is checked against each volunteer: reach the collection point, 
 * **With the optional road graph**: distance along OpenStreetMap roads per vehicle profile; **duration is still estimated** from road-class speeds. Checked against an independent OSRM car engine over 200 random Delhi pairs: road-distance ratio median 1.01 (10th to 90th percentile 0.95 to 1.20); the duration estimate is about 1.83 times OSRM's. **Live traffic is not connected.** Foot and bicycle engines and goods-vehicle restrictions are not implemented or verified.
 
 See [advanced routing](docs/advanced-routing.md) and [traffic routing](docs/traffic-routing.md).
+
+## Approval automation and delivery verification
+
+Six kinds of record (supplier and volunteer registrations, shelter requests, citizen reports, supplier counts, delivery confirmations) are checked against written rules. A record is approved automatically only with proof the applicant cannot supply alone: an officer-issued enrolment code for a verified organisation, a code sent to the volunteer's own address, an officer-issued link for a shelter, a code shown on the other party's screen. A matching name is not proof, a citizen report is never blanket demand, and a shelter's quantity is what it asked for, never calculated from occupancy. The Duty Officer's **Approval Automation** screen shows every decision with each rule, the next action, and review, override and revoke with a recorded reason. No probability is calculated, no message is sent, the optional AI wording is advisory only, and `WARMLINK_AUTOMATION=off` returns to manual approval. After approvals the planner can post **unclaimed** pickups (it never claims one for a volunteer). See [approval engine](docs/automated-approval-engine.md), [rules](docs/verification-rules.md), [dispatch](docs/automated-dispatch.md), [delivery verification](docs/delivery-verification.md) and [security](docs/approval-security.md).
 
 ## Multi-stop delivery optimisation
 
@@ -200,7 +205,7 @@ Runs on http://localhost:8080 with an empty board; the script asks you to create
 py -3.12 -X utf8 -B -m unittest discover -s tests -t .      # about 6 minutes
 ```
 
-Last full run: **760 tests, 737 passed, 0 failed, 23 skipped.** The skips are tests that need authorised real operational records (pending), opt-in live-internet or browser runs, or an OSRM engine; skipped is not passed. Browser checks (`tools/browser_check.py`, `browser_routes.py`, `browser_demo.py`, `browser_phase5b1.py`) need Chrome or Edge and are run one at a time. Tests use temporary databases and never touch yours; keep a few hundred MB free in your temp folder. A teammate checklist is in [docs/team-testing-guide.md](docs/team-testing-guide.md); the history is in [docs/phase5B1-report.md](docs/phase5B1-report.md).
+Last full run: **933 tests, 910 passed, 0 failed, 23 skipped.** The skips are tests that need authorised real operational records (pending), opt-in live-internet or browser runs, or an OSRM engine; skipped is not passed. Browser checks (`tools/browser_check.py`, `browser_routes.py`, `browser_demo.py`, `browser_phase5b1.py`, `browser_phase5b2.py`) need Chrome or Edge and are run one at a time. Tests use temporary databases and never touch yours; keep a few hundred MB free in your temp folder. A teammate checklist is in [docs/team-testing-guide.md](docs/team-testing-guide.md); the history is in [docs/phase5B1-report.md](docs/phase5B1-report.md) and [docs/phase5B2-report.md](docs/phase5B2-report.md). The browser checks start their server through `tools/clockshim.py` where the demonstration world must not depend on the hour, and `tests/test_wallclock_independence.py` re-runs the frozen-world tests at several machine times.
 
 ## Known limitations
 
@@ -225,6 +230,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and open an issue with one of the templat
 
 ## Documentation
 
-[Quick start](docs/quick-start.md) · [Reference manual](docs/reference-manual.md) · [Architecture](docs/architecture.md) · [API contracts](docs/api-contracts.md) · [Database schema](docs/database-schema.md) · [Location and privacy](docs/location-and-privacy.md) · [Phase 5B.1 report](docs/phase5B1-report.md) · [Demo walkthrough](docs/demo-walkthrough.md)
+[Quick start](docs/quick-start.md) · [Reference manual](docs/reference-manual.md) · [Architecture](docs/architecture.md) · [API contracts](docs/api-contracts.md) · [Database schema](docs/database-schema.md) · [Location and privacy](docs/location-and-privacy.md) · [Phase 5B.1 report](docs/phase5B1-report.md) · [Phase 5B.2 report](docs/phase5B2-report.md) · [Demo walkthrough](docs/demo-walkthrough.md)
 
 AI assistance disclosure: this project was built with AI coding assistance from ChatGPT / Codex and Claude (Claude Code). See the [Winter Hacks rules](https://www.wemakedevs.org/aws/winter/rules).

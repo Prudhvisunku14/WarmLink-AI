@@ -98,7 +98,7 @@ class AuthProvider(ABC):
     def logout(self, token): ...
 
     @abstractmethod
-    def register(self, role, fields, client, invitation=None): ...
+    def register(self, role, fields, client, invitation=None, initial_status=None): ...
 
 
 # ------------------------------------------------------------------ hashing
@@ -411,11 +411,17 @@ class LocalAuthProvider(AuthProvider):
             return db.execute("SELECT COUNT(*) FROM sessions WHERE account_id=?", (account_id,)).fetchone()[0]
 
     # ------------------------------------------------------------ registration
-    def register(self, role, fields, client, invitation=None):
-        """Self-registration. Suppliers wait for approval, volunteers are active at once, Duty
-        Officers need a valid single-use invitation. Returns {id, status}."""
+    def register(self, role, fields, client, invitation=None, initial_status=None):
+        """Self-registration. Suppliers wait for approval, volunteers are active at once, Duty Officers need a valid single-use
+        invitation. Returns {id, status}.
+
+        `initial_status="pending"` (Phase 5B.2) starts a volunteer account as pending instead of active. The automated approval engine
+        passes it and then decides through `set_status`; without it the Phase 5.5A behaviour above is unchanged. Nothing can start an
+        account as active this way, and a Duty Officer account always needs an invitation."""
         if role not in ROLES:
             raise AuthError("Choose a role.", 400, "role")
+        if initial_status not in (None, "pending"):
+            raise AuthError("Unknown status.", 400, "status")
         ip = "reg:" + digest(str(client))
         with self._db() as db, db:
             self._check_limit(db, ip, REGISTER_MAX_IP)
@@ -430,11 +436,55 @@ class LocalAuthProvider(AuthProvider):
             self.audit(aid, "officer_registered", inv["id"])
             return {"id": aid, "status": "active"}
         profile = _profile(role, f)
-        status = "pending" if role == "supplier" else "active"
+        status = initial_status or ("pending" if role == "supplier" else "active")
         name = f.get("org_name") if role == "supplier" else f.get("display_name")
         code = f.get("org_code") if role == "supplier" else f.get("display_name")
         aid = self.create_account(email, password, role, name, code, profile, status)
         return {"id": aid, "status": status}
+
+    # ------------------------------------------------------------ lookups used by the approval engine (Phase 5B.2)
+    def id_by_email(self, email):
+        try:
+            e = normalise_email(email)
+        except AuthError:
+            return None
+        with self._db() as db:
+            row = db.execute("SELECT id FROM accounts WHERE email=?", (e,)).fetchone()
+        return row["id"] if row else None
+
+    def email_of(self, account_id):
+        with self._db() as db:
+            row = db.execute("SELECT email FROM accounts WHERE id=?", (account_id,)).fetchone()
+        return row["email"] if row else None
+
+    def similar_accounts(self, account_id):
+        """Other accounts that look like the same person or organisation: the same normalised email (dots and "+tags" ignored), the same
+        name or code once case, spacing and punctuation are ignored. Each match carries its status and a sentence for the officer. Emails
+        are never returned."""
+        with self._db() as db:
+            me = db.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+            if not me:
+                return []
+            rows = db.execute("SELECT id, email, role, status, display_name, code FROM accounts WHERE id<>? LIMIT 5000", (account_id,)).fetchall()
+        my_mail, my_name, my_code = _mail_key(me["email"]), _key(me["display_name"]), _key(me["code"])
+        out = []
+        for r in rows:
+            why = []
+            if _mail_key(r["email"]) == my_mail:
+                why.append("the same email address (ignoring dots and +tags)")
+            if r["role"] == me["role"] and _key(r["display_name"]) == my_name:
+                why.append("the same name")
+            if r["role"] == me["role"] and _key(r["code"]) == my_code:
+                why.append("the same code")
+            if why:
+                out.append({"id": r["id"], "status": r["status"], "role": r["role"], "why": f"An existing {r['role']} account ({r['status']}) has " + " and ".join(why) + "."})
+        return out
+
+    def rate_limit(self, key, limit):
+        """Count one attempt against `key` (for example a client address) and raise 429 when the limit for the window is reached."""
+        with self._db() as db, db:
+            self._check_limit(db, key, limit)
+            self._note(db, key)
 
     # ------------------------------------------------------------ invitations
     def create_invitation(self, officer_id, note=""):
@@ -503,6 +553,15 @@ class LocalAuthProvider(AuthProvider):
             rows = db.execute("SELECT kind, ref, by, time, note FROM verifications" + (" WHERE kind=?" if kind else ""),
                               (kind,) if kind else ()).fetchall()
         return {(r["kind"], r["ref"]): {"by": r["by"], "time": _now_iso(r["time"]), "note": r["note"]} for r in rows}
+
+
+def _key(text):
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").casefold())
+
+
+def _mail_key(email):
+    user, _, domain = str(email or "").casefold().partition("@")
+    return user.split("+", 1)[0].replace(".", "") + "@" + domain
 
 
 # ------------------------------------------------------------------ field validation

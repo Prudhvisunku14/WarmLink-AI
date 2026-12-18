@@ -63,3 +63,42 @@ def status_anon(url, **kw):
         return 200
     except HTTPError as e:
         return e.code
+
+
+def test_volunteer_account(stores, code):
+    """A sign-in account for one named demonstration volunteer, made in the TEMPORARY demonstration store a browser check started (never the
+    live databases), unless that volunteer already has one. The password is random, lives only in the returned dictionary and is never
+    written to a file, a log or a report. Returns {"email", "password", "code"} in the shape the sign-in helpers use."""
+    import secrets
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+    import demo
+    from demo_seed import DEMO_DOMAIN
+    if stores.auth.owner_of("volunteer", code):
+        raise RuntimeError(f"{code} already has an account; use its generated login instead")
+    v = next(x for x in demo.world(stores.demand)["volunteers"] if x["code"].casefold() == code.casefold())
+    email, password = f"check-{code}@{DEMO_DOMAIN}", secrets.token_urlsafe(14)
+    aid = stores.auth.create_account(email, password, "volunteer", v["name"], v["code"],
+                                     {"service_area": v["area"].split(",")[0], "vehicle_type": v["vehicle"], "capacity": v["capacity"], "availability": "flexible"},
+                                     "active", "browser-check")
+    stores.auth.claim("volunteer", code, aid, "browser-check")
+    return {"email": email, "password": password, "code": v["code"]}
+
+
+def test_supplier_account(stores, hub_key):
+    """A sign-in account that owns one collection point, made in the TEMPORARY demonstration store, for a collection point that has no
+    supplier account of its own. Same rules as test_volunteer_account: random password, kept only in the returned dictionary."""
+    import secrets
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
+    from demo_seed import DEMO_DOMAIN
+    owner = stores.auth.owner_of("hub", hub_key)
+    if owner:
+        raise RuntimeError(f"{hub_key} already belongs to account {owner}; use its generated login instead")
+    slug = "".join(c for c in hub_key.upper() if c.isalnum())[:10] or "HUB"
+    email, password, code = f"check-sup-{slug.lower()}@{DEMO_DOMAIN}", secrets.token_urlsafe(14), f"CHK-{slug}"
+    aid = stores.auth.create_account(email, password, "supplier", f"Check supplier {slug}", code, {"org_type": "ngo", "collection_area": "Delhi"}, "active", "browser-check")
+    stores.auth.claim("hub", hub_key, aid, "browser-check")
+    return {"email": email, "password": password, "code": code}

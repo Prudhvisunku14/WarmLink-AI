@@ -59,3 +59,18 @@ Status words: **Verified** (measured or tested here), **Estimated / simulated** 
 * The browser harnesses run headless Chrome on temporary data with simulated users. They check layout, controls and errors, not usability with real volunteers.
 * AWS deployment, `sam validate`, `sam build` and DynamoDB Local have not been run. Nothing was deployed and no AWS resource was created.
 * Not pushed to GitHub. The repository is prepared, not published.
+
+## Phase 5B.2: approval automation and delivery verification
+
+* **No contact-verification provider exists.** In Live Mode a volunteer registration cannot pass the contact rule, so a Duty Officer approves every volunteer, as before. Demo Mode shows a simulated code on screen and sends nothing.
+* **Shelters have no accounts.** The only independently verified channel for a shelter request is a single-use link a Duty Officer issues for its DUSIB code. A request from the public form is never approved automatically.
+* **Supplier approval depends on the officers' register.** Automatic approval is only as good as the registration proof an officer recorded when adding the organisation. Nothing is checked against an external registry.
+* **Delivery codes are six digits, not QR codes.** A QR scan can be added on the same server rules.
+* **A collection point with no supplier account cannot take part in the code handover.** A Duty Officer confirms those handovers with the existing direct command.
+* **Strict delivery verification changes the Phase 5B.1 buttons.** Suppliers and volunteers can no longer confirm a handover or a receipt with a plain button while `delivery_verification` is `required` (the default). `WARMLINK_AUTOMATION=off` or the Settings card restores the buttons.
+* **Thresholds are policy, not measurement.** The limits in the rules (60 blankets for self-service volunteers, 500 for automatic requests, 50,000 and a threefold jump for counts, 20% for conflicting recounts, and so on) were chosen for this release and have not been tuned on real operations. Nothing has been run on real stock, requests or deliveries.
+* **Automated dispatch is not a complete dispatcher.** It posts at most five unclaimed pickups per run, only from the three nearest collection points of a shelter, and only when a volunteer who already registered a shift can serve the pickup. It does not recruit volunteers.
+* **Citizen-report locating uses a built-in locality table**, so a locality outside it is not located and is left to an officer. No geocoding service is queried.
+* **The advisory AI provider is a keyword rule set.** A hosted-model provider is declared but not enabled.
+* **Demo scenarios are simulated.** Everything they create is flagged SIMULATED and lives only in the demonstration stores.
+* **Time-of-day sensitivity (fixed after 5B.2).** The volunteer and supplier views in `app/access.py` read the machine clock instead of the application clock, so a demonstration world built for 11:00 looked lapsed late in the evening and the volunteer was offered no pickups or trip. They now use the application clock (`plan.current()`), the multi-stop tests are checked at five different machine times (`tests/test_wallclock_independence.py`), and the browser checks start their server through `tools/clockshim.py` so the demonstration world is the same at any hour. A live server is unaffected: with no override the application clock is the machine clock.

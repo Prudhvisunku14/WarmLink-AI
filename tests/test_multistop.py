@@ -553,6 +553,33 @@ class TestVolunteerViewAndPrivacy(World):
         self.assertEqual(trip["minutes"] % 5, 0)
         self.assertTrue(all("loc" not in s and "hub" not in s for s in trip["stops"]))
 
+    def test_the_backend_views_never_carry_the_collection_point_before_a_claim(self):
+        """The same restriction, checked on what the server sends (the board view and the route view), not on what the page draws. The
+        world is built on the frozen clock and read on it, so the same pickups are open whatever the machine's date or time is."""
+        import access
+        doc = self.board()
+        open_pickups = access.view_for(self.driver, doc, self.st.auth)["open_pickups"]
+        self.assertTrue(open_pickups, "the volunteer is offered open pickups, so the privacy checks below are not vacuous")
+        mine = self.api.mine(self.driver)
+        self.assertTrue(mine["pickups"])
+        snap = self.api.snapshot()
+        hubs = {doc["pickups"][p["id"]]["hub"] for p in open_pickups} | {snap["pickups"][pid]["hub"] for pid in mine["pickups"]}
+        self.assertTrue(hubs)
+        for text in (json.dumps(open_pickups, sort_keys=True, default=str).casefold(), json.dumps(mine, sort_keys=True, default=str).casefold(),
+                     json.dumps(access.view_for(self.driver, doc, self.st.auth), sort_keys=True, default=str).casefold()):
+            for key in hubs:
+                hub = snap["hubs"][key]
+                self.assertNotIn(hub["name"].casefold(), text)
+                self.assertNotIn(key.casefold(), text)
+                for coord in (hub["loc"]["lat"], hub["loc"]["lon"]):
+                    self.assertNotIn(str(coord), text)
+        for row in open_pickups:
+            self.assertNotIn("hub", row)
+        # once the same volunteer holds the reservation, the collection point is revealed to them and only them
+        self.assertEqual(self.claim()["code"], 200)
+        claimed = json.dumps(self.api.mine(self.driver), sort_keys=True, default=str).casefold()
+        self.assertIn(snap["hubs"][snap["pickups"][TRIP[0]]["hub"]]["name"].casefold(), claimed)
+
     def test_after_a_claim_the_ordered_stops_and_estimates_are_given(self):
         self.assertEqual(self.claim()["code"], 200)
         mine = self.api.mine(self.driver)

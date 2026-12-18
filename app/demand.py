@@ -42,7 +42,9 @@ LOCATION_TYPES = {"pavement": "Pavement or roadside", "transport": "Bus stand, m
 ASSISTANCE = {"blankets": "Blankets", "shelter": "Shelter assistance", "both": "Both blankets and shelter assistance",
               "other": "Other assistance (needs officer review)"}
 VERIFY_METHODS = {"telephone": "Confirmed telephone communication", "organisation": "Authorised organisation confirmation",
-                  "field_visit": "Physical field verification", "representative": "Official shelter representative confirmation"}
+                  "field_visit": "Physical field verification", "representative": "Official shelter representative confirmation",
+                  "automated_channel": "Verified channel (officer-issued shelter link), checked by the automated rules"}
+AUTOMATED_METHODS = {"automated_channel"}  # only the rule engine may use these; an officer's own verification never can
 COORD_SOURCES = {"official_publication": "Official publication", "field_survey": "Field survey by the team",
                  "organisation_confirmed": "Confirmed by the organisation", "other_documented": "Other documented source"}
 STATUSES = ("pending", "under_verification", "verified", "rejected", "duplicate", "expired")
@@ -975,6 +977,9 @@ def _verify(d, store, r, body, officer, note):
     _need(body.get("attested") is True, "Confirm that you completed this verification yourself.")
     method = body.get("method")
     _need(method in VERIFY_METHODS, "Choose the verification method.")
+    automated = bool(getattr(officer, "automated", False))
+    _need(automated or method not in AUTOMATED_METHODS, "That method is used by the automated rules only. Choose how you verified the request yourself.")
+    _need(not automated or method in AUTOMATED_METHODS, "The automated rules can only verify through a verified channel.")
     qty = body.get("confirmed_qty")
     _need(type(qty) is int and 1 <= qty <= 100000, "Enter the confirmed number of blankets still needed (1 or more).")
     urgency = body.get("urgency", r["urgency"])
@@ -1023,7 +1028,7 @@ def _verify(d, store, r, body, officer, note):
             raise AuthError(res["message"] or "The board did not accept this requirement.", 409, res["reason"])
     verification = {**(r["verification"] or {}), **pending, "method": method, "officer": officer.code, "verified_at": iso(now),
                     "confirmed_qty": qty, "valid_until": valid_iso, "urgency": urgency, "adjust_reason": note if qty != r["requested"] else "",
-                    "site_key": key, "baseline_received": baseline, "attestation": "officer attested"}
+                    "site_key": key, "baseline_received": baseline, "attestation": "automated rules" if automated else "officer attested"}
     verification["verified_at_first"] = (r["verification"] or {}).get("verified_at_first") or iso(now)
     d.update_request(ref, status="verified", verification=verification, urgency=urgency)
     d.event(ref, officer.code, "verified", {"method": method, "qty": qty, "valid_until": valid_iso, "adjust_reason": verification["adjust_reason"],

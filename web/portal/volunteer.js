@@ -7,7 +7,7 @@ import { safe, num, when, icon } from "../util.js";
 import { emptyState, skeleton, boardError, sectionHead, tile, origin } from "../components.js";
 import { S, refreshBoard } from "../store.js";
 import { A, updateProfile } from "../auth.js";
-import { openCommandForm, field, dateTimeField, tableOf, stateTag, toast } from "./ui.js";
+import { openCommandForm, openCodeForm, field, dateTimeField, tableOf, stateTag, toast } from "./ui.js";
 import { passwordCard, passwordSubmit } from "../views/settings.js";
 import { locationPanel, mountLocationPanel } from "./location.js";
 import { officerGet as getJson } from "../api.js";
@@ -227,6 +227,57 @@ function activeCard(a, compact = false) {
     ${compact ? `<a class="btn" href="#active">Open Active Delivery</a>` : ""}</article>`;
 }
 
+// ------------------------------------------------------------------ one-time codes (handover, collection, receipt)
+// The volunteer SHOWS the handover code to the supplier and TYPES the shelter's receipt code. Neither step is a button press any more.
+const V = { data: null, at: 0, pending: false };
+function codes() {
+  if (!V.pending && Date.now() - V.at > 15000) {
+    V.pending = true;
+    getJson("/api/verify/mine").then((d) => { V.data = d; }).catch(() => { V.data = null; }).finally(() => { V.at = Date.now(); V.pending = false; window.dispatchEvent(new Event("warmlink-rerender")); });
+  }
+  return V.data;
+}
+// A code form is opened only after the volunteer's own codes have been fetched, so it never opens on "Loading your handover code…" and stays there.
+const loadCodes = () => getJson("/api/verify/mine").then((d) => { V.data = d; V.at = Date.now(); return d; }).catch(() => null);
+const codeFor = (unit) => codes()?.codes.find((c) => c.unit === unit && c.stage === "handover");
+function handoverCard(unit) {
+  const c = codeFor(unit);
+  if (!c) return `<p class="muted small" role="status">Loading your handover code…</p>`;
+  const state = c.dispute ? `<p class="small"><b>A problem was reported on this delivery.</b> A Duty Officer is reviewing it.</p>`
+    : c.locked ? `<p class="small"><b>This code is locked.</b> Ask a Duty Officer for a new one.</p>`
+    : c.used ? `<p class="small">The supplier confirmed the handover${c.volunteer_confirmed ? " and you confirmed what you collected" : ". Now confirm what you collected"}.</p>`
+    : `<p>Show this code to the supplier: <b class="ref code-big" data-handover-code>${safe(c.code)}</b></p><p class="muted small">Single use. Expires ${when(c.expires)}. ${c.attempts_left < 5 ? `${c.attempts_left} attempts left. ` : ""}Show it only when you are at the collection point.</p>`;
+  return `<div class="notice-card code-card" role="note">${icon("check")}<div><strong>Handover code</strong>${state}</div></div>`;
+}
+function collectForm(unit, qty, label) {
+  openCodeForm({
+    title: "Confirm collection", path: "/api/verify/collect",
+    hint: `${label} The supplier types your handover code and the quantity they handed over; you confirm the quantity you received. The load moves into your custody only when both agree.`,
+    fields: `${handoverCard(unit)}${field("quantity", "Blankets you received", `type="number" inputmode="numeric" min="1" max="${qty}" step="1" value="${qty}" required`, `Reserved: ${num(qty)}.`)}`,
+    attest: "I have physically received exactly this quantity at the collection point.",
+    build: (f) => { const q = Number(f.quantity); return Number.isInteger(q) && q >= 1 && q <= qty ? { unit, qty: q } : { error: `Enter a whole number from 1 to ${qty}.` }; },
+  });
+}
+function receiptForm(a) {
+  openCodeForm({
+    title: "Confirm shelter receipt", path: "/api/verify/receipt",
+    hint: "Ask the shelter to count the blankets, then to read out the receipt code shown on its tracking page. Type it here with the quantity the shelter received. A partial receipt gives the shelter a new code for the rest.",
+    fields: `${field("code", "Shelter receipt code", 'inputmode="numeric" autocomplete="off" maxlength="12" required', "Six digits. Single use, and locked after five wrong attempts.")}
+      ${field("quantity", "Blankets the shelter received", `type="number" inputmode="numeric" min="1" max="${a.remaining}" step="1" value="${a.remaining}" required`, `Still with you: ${num(a.remaining)}.`)}`,
+    attest: "The shelter counted and acknowledged exactly this quantity.",
+    build: (f) => { const q = Number(f.quantity); return Number.isInteger(q) && q >= 1 && q <= a.remaining ? { delivery: a.id, code: f.code.trim(), qty: q } : { error: `Enter a whole number from 1 to ${a.remaining}.` }; },
+  });
+}
+function failedForm(a) {
+  openCodeForm({
+    title: "Report a failed delivery", path: "/api/verify/failed",
+    hint: "Use this if the shelter could not be reached or refused the load. Nothing changes hands: the load stays with you, a Duty Officer is told at once, and they decide whether to redirect or return it.",
+    fields: field("reason", "What happened", 'maxlength="200" autocomplete="off" required'),
+    attest: "I could not complete this delivery and have not handed the blankets to anyone else.",
+    build: (f) => ({ delivery: a.id, reason: f.reason.trim() }),
+  });
+}
+
 function stopAsActive(id) {
   const s = S.board.journey?.stops.find((x) => x.delivery === id);
   return s && { id: s.delivery, rev: s.rev, qty: s.qty, remaining: s.remaining, site_name: s.site_name };
@@ -236,6 +287,7 @@ function tripForm(kind) {
   if (!j) { toast("You have no active trip.", true); return; }
   const open = j.stops.filter((s) => s.state !== "closed");
   const list = `<ol class="mt-stops" aria-label="Delivery order">${open.map((s) => `<li><span><b>${safe(s.site_name)}</b> <span class="muted small">${num(s.remaining)} blankets</span></span></li>`).join("")}</ol>`;
+  if (kind === "trip-pick") { loadCodes().then(() => collectForm(j.id, open.reduce((n, s) => n + s.qty, 0), `One handover for the whole trip (${open.length} loads).`)); return; }
   const forms = {
     "trip-pick": { title: "Confirm collection of the whole trip", hint: "Every load of the trip is recorded as collected in one step. Each shelter's receipt is still confirmed separately.",
       attest: "I have physically collected every load of this trip from the collection point.", make: () => ({ action: "journey_pick", journey: j.id, driver: code() }) },
@@ -252,6 +304,9 @@ function tripForm(kind) {
 function actForm(kind, stop) {
   const a = stop ? stopAsActive(stop) : S.board.active;
   if (!a) { toast("You have no active delivery.", true); return; }
+  if (kind === "pick") { loadCodes().then(() => collectForm(a.id, a.qty, `${num(a.qty)} blankets reserved.`)); return; }
+  if (kind === "receive") { receiptForm(a); return; }
+  if (kind === "failed") { failedForm(a); return; }
   const base = { delivery: a.id, delivery_rev: a.rev };
   const forms = {
     pick: { title: "Confirm collection", hint: "Record what you actually collected. If it is fewer than reserved, the rest stays with the supplier.",
@@ -289,7 +344,7 @@ function tripCard() {
   const rows = j.stops.map((s) => {
     const e = eta(s.delivery), done = s.state === "closed";
     const acts = s.state === "moving"
-      ? `<button type="button" class="btn ${s.current ? "primary" : ""}" data-v="receive" data-stop="${safe(s.delivery)}">Confirm receipt</button><button type="button" class="btn" data-v="return" data-stop="${safe(s.delivery)}">Ask to return</button>`
+      ? `<button type="button" class="btn ${s.current ? "primary" : ""}" data-v="receive" data-stop="${safe(s.delivery)}">Confirm receipt (code)</button><button type="button" class="btn" data-v="failed" data-stop="${safe(s.delivery)}">Failed delivery</button><button type="button" class="btn" data-v="return" data-stop="${safe(s.delivery)}">Ask to return</button>`
       : "";
     return `<li class="${done ? "done" : s.current ? "now" : ""}"${s.current ? ' aria-current="step"' : ""}>
       <span><b>${safe(s.site_name)}</b> <span class="muted small">${num(s.qty)} blankets${s.delivered ? ` · ${num(s.delivered)} received` : ""}${done ? " · finished" : s.current ? " · next destination" : ""}</span>
@@ -297,7 +352,7 @@ function tripCard() {
         ${acts ? `<div class="controls">${acts}</div>` : ""}</span>
       <span class="mt-eta small muted">${done ? "✓" : e?.deadline ? `by ${when(e.deadline)}` : ""}</span></li>`;
   }).join("");
-  const lead = j.collected ? "" : `<div class="controls"><button type="button" class="btn primary" data-v="trip-pick">Confirm I collected the whole trip</button><button type="button" class="btn" data-v="trip-release">Release the whole trip</button></div>`;
+  const lead = j.collected ? "" : `<div class="controls">${handoverCard(j.id)}<button type="button" class="btn primary" data-v="trip-pick">Confirm collection of the whole trip (code)</button><button type="button" class="btn" data-v="trip-release">Release the whole trip</button></div>`;
   return `<section class="card vr-trip" id="vrTrip" aria-labelledby="vrTripH">${sectionHead("Your trip", `${num(j.stops.length)} stops from one collection point. Details are visible to you because you hold this trip.`)}
     <dl class="kv"><div><dt>Carrying now</dt><dd>${num(j.carrying)} blankets</dd></div><div><dt>Still to deliver</dt><dd>${num(j.to_deliver)} blankets</dd></div>
       <div><dt>Vehicle capacity</dt><dd>${j.capacity != null ? num(j.capacity) : "—"} · spare ${j.spare_capacity != null ? num(j.spare_capacity) : "—"}</dd></div>
@@ -362,9 +417,9 @@ const active = {
     if (!a) return `<section class="card">${emptyState("No active delivery", "When you claim a pickup, its collection details and next steps appear here.", `<a class="btn primary" href="#pickups">Available Pickups</a>`)}</section>`;
     const trip = S.board.journey;
     const acts = trip ? "" : a.state === "reserved"
-      ? `<button type="button" class="btn primary" data-v="pick">Confirm I collected the load</button><button type="button" class="btn" data-v="cancel">Release reservation</button>`
+      ? `${handoverCard(a.id)}<button type="button" class="btn primary" data-v="pick">Confirm collection with the supplier's code</button><button type="button" class="btn" data-v="cancel">Release reservation</button>`
       : a.state === "moving"
-        ? `<button type="button" class="btn primary" data-v="receive">Confirm shelter receipt</button><button type="button" class="btn" data-v="return">Ask to return the load</button>`
+        ? `<button type="button" class="btn primary" data-v="receive">Confirm shelter receipt (code)</button><button type="button" class="btn" data-v="failed">Report a failed delivery</button><button type="button" class="btn" data-v="return">Ask to return the load</button>`
         : `<p class="muted small">A Duty Officer approved the return. Take the blankets back to the collection point; the Duty Officer confirms it.</p>`;
     return `<section class="card">${sectionHead("Your delivery", "Details are visible to you because you hold this reservation.", stateTag(a.state === "moving" ? "moving" : a.state))}
       ${r ? steps(r.timeline) : progress(a)}<dl class="kv"><div><dt>Collect from</dt><dd><b>${safe(a.hub_name)}</b>${a.organisation ? `<br>${safe(a.organisation)}` : ""}${a.area ? `<br><span class="muted small">${safe(a.area)}</span>` : ""}</dd></div>

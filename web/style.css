@@ -1135,3 +1135,30 @@ body.collapsed .nav-grp-items { display: grid; }
   .checklist .chk-main { flex: 1 1 calc(100% - 44px); }
   .checklist .btn, .checklist .badge { flex: 1 1 100%; margin-left: 0; justify-content: center; min-height: 44px; }
 }
+
+/* ---- Phase 5B.2: Approval Automation, one-time codes ---- */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tile-btn { font: inherit; text-align: left; cursor: pointer; padding-bottom: 14px; width: 100%; }
+.tile-btn.on { border-color: var(--pine-600); box-shadow: 0 0 0 2px var(--pine-100); }
+.tile-btn .metric-body { display: grid; gap: 2px; }
+.tile-btn .metric-label { font-size: 12.5px; font-weight: 650; color: var(--ink-2); }
+.tile-btn .metric-value { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tile-btn .metric-sub { font-size: 12px; color: var(--ink-3); }
+nav.tabs { display: flex; flex-direction: row; align-items: stretch; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; margin: 14px 0; }
+nav.tabs .tab { font: inherit; background: none; border: 0; border-bottom: 3px solid transparent; padding: 9px 14px; font-weight: 600; font-size: 14px; color: var(--ink-2); cursor: pointer; white-space: nowrap; min-height: 44px; }
+nav.tabs .tab.on { color: var(--pine-800); border-bottom-color: var(--amber-500); }
+nav.tabs .tab:hover { color: var(--ink); }
+.settings-card { padding: 12px 16px; }
+.settings-card summary { cursor: pointer; }
+.settings-card label { display: grid; gap: 4px; margin: 10px 0; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.settings-card .tick { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; }
+.advisory { padding: 8px 10px; border-left: 3px solid var(--slate-700); background: var(--slate-100); border-radius: 6px; }
+.scn-list { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; }
+.scn { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.code-big { font-size: 28px; letter-spacing: .18em; font-variant-numeric: tabular-nums; padding: 2px 8px; }
+.code-card { border-left: 4px solid var(--pine-600); }
+.dl-code { list-style: none; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.dispute-form { display: grid; gap: 8px; margin-top: 10px; max-width: 520px; }
+.dispute-form label { display: grid; gap: 4px; font-weight: 600; font-size: 13.5px; }
+@media (max-width: 640px) { .scn { grid-template-columns: minmax(0, 1fr); } .scn .btn { width: 100%; min-height: 44px; } }

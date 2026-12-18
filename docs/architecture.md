@@ -290,3 +290,38 @@ Boundaries that matter:
 New modules: `roadgraph.py`, `roadbuild.py`, `osmpbf.py` (graph build and search), `allocation.py`, `sensitivity.py`, `analysis.py`, `eligibility.py` (extended), `multistop.py`, `reallocation.py`, `traffic.py`, `forecast_baselines.py`. Frontend: `web/views/routeintel.js` and `web/views/command.js` gained the allocation strip, analysis status, journeys, reallocation and traffic panels; `web/portal/volunteer.js` shows coarse distance bands before a claim and the ordered stops after it.
 
 See [advanced routing](advanced-routing.md), [multi-stop optimisation](multi-stop-optimisation.md), [dynamic reallocation](dynamic-reallocation.md), [traffic routing](traffic-routing.md), [predictive demand](predictive-demand.md) and [performance improvements](performance-improvements.md).
+
+## Phase 5B.2: automated verification, approval and dispatch
+
+```
+public forms / sign-up / supplier counts / delivery steps
+        │  ordinary validation and storage (unchanged)
+        ▼
+automation.py ── facts ──► verification_rules.py (pure rules) ──► decision + explanation
+        │                                                               │
+        │  auto_approved: apply through the SAME command an officer uses │ otherwise: officer task + notification
+        ▼                                                               ▼
+auth.set_status / demand.act / board count, pickup, receive      Approval Automation screen
+        │                                                       (review, override, revoke, each with a reason)
+        ▼
+dispatch.py ── simulate on a copy of the board, re-solve the allocation, post an UNCLAIMED pickup
+        │
+        ▼
+volunteer claim (atomic) ─► supplier handover code ─► collection ─► shelter receipt code ─► ledger
+                          delivery_verify.py: single-use, expiring, locked after 5 wrong tries
+
+approvals.sqlite (evaluations, append-only audit, tasks, verified organisations, enrolment and delivery codes, stock provenance, held counts, dispatch log)
+```
+
+Boundaries that matter:
+
+* **Rules are data in, decision out.** `verification_rules.py` imports only `re` and `datetime`; it reads no database, clock, network or model, and every rule returns a pass or fail with a sentence. A decision is the combination of rule outcomes, so it can be reproduced by hand. No probability is calculated.
+* **No new way to change the board.** The engine applies an approval only by calling a command that existed before (`auth.set_status`, `demand.act`, the board's `count`, `pickup`, `pick`, `receive`, `return`). Ownership, validation, idempotency and atomic claims therefore still apply.
+* **Independent proof or an officer.** Automatic approval needs a proof the applicant cannot supply alone: an officer-issued enrolment code, a code delivered to the volunteer's own address, an officer-issued shelter link, a code shown on the other party's screen.
+* **Separate store.** `approvals.sqlite` sits beside the auth database in use; Demo Mode has its own, flagged `simulated`. Audit rows cannot be updated or deleted (triggers).
+* **Fail closed.** An exception leaves the record as it was and is audited and counted.
+* **Optional pieces are optional.** The advisory wording (`ai_provider.py`) and the contact-verification seam (`contact.py`) default to nothing paid and nothing sent.
+
+New modules: `verification_rules.py`, `automation.py`, `approvals.py`, `dispatch.py`, `delivery_verify.py`, `contact.py`, `ai_provider.py`, `demo_automation.py`. Frontend: `web/views/automation.js` (Approval Automation) and the code flows in `web/portal/volunteer.js`, `web/portal/supplier.js` and `web/public-forms.js`.
+
+See [automated approval engine](automated-approval-engine.md), [verification rules](verification-rules.md), [automated dispatch](automated-dispatch.md), [delivery verification](delivery-verification.md), [approval security](approval-security.md) and the [Phase 5B.2 report](phase5B2-report.md).

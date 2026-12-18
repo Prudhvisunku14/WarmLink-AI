@@ -326,7 +326,7 @@ class NavigationWiring(unittest.TestCase):
         # Phase 5A adds the Live Operations Map and Operations Analytics, and the Demo-Mode-only Demonstration Control.
         self.assertEqual(routes, ["command", "intelligence", "intelligence", "opsmap", "analytics", "demand", "incoming", "reports", "queue", "verified",
                                   "demandmap", "requests", "suppliers", "inventory", "volunteers",
-                                  "pickups", "deliveries", "approvals", "optimisation", "routeintel", "backups", "whatif", "readiness", "imports",
+                                  "pickups", "deliveries", "approvals", "automation", "optimisation", "routeintel", "backups", "whatif", "readiness", "imports",
                                   "activity", "demo", "settings"])
         self.assertEqual(re.findall(r'route: "demo"[^}]*demoOnly: true', block), ['route: "demo", label: "Demonstration Control", icon: "operations", demoOnly: true'])
         views = re.search(r"const OFFICER_VIEWS = \{(.*?)\};", roles, re.S).group(1)

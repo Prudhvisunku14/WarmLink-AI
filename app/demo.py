@@ -27,7 +27,7 @@ from service import SQLiteStore, board_state, execute, public_view, sync
 BANNER = "DEMO MODE — Live public data with simulated relief operations."
 MARKER = ".warmlink-demo"
 COOKIE = "wl_demo_session"
-FILES = {"board": "board.sqlite", "auth": "auth.sqlite", "demand": "demand.sqlite"}
+FILES = {"board": "board.sqlite", "auth": "auth.sqlite", "demand": "demand.sqlite", "approvals": "approvals.sqlite"}
 LIVE_FILES = ("live-counts.sqlite",)  # the live board's default name; auth.sqlite/demand.sqlite are guarded by folder, not name
 
 
@@ -101,6 +101,8 @@ class Stores:
         self.store = SQLiteStore(env.paths["board"])
         self.auth = LocalAuthProvider(env.paths["auth"])
         self.demand = dm.DemandStore(env.paths["demand"], clock=plan.current)  # plan.current honours a replayed clock on this thread only
+        from approvals import ApprovalStore
+        self.approvals = ApprovalStore(env.paths["approvals"], clock=plan.current, simulated=True)  # every row it writes here is flagged simulated
 
 
 def ensure_public(store, offline=False, log=print):
@@ -131,6 +133,7 @@ def build(stores, seed=None, now=None, offline=False, log=print, accounts=True):
     cur = store.get()
     store.save({**plan.initial(), "version": cur["version"] + 1, "feeds": cur.get("feeds")} if False else {**plan.initial(), "version": cur["version"] + 1}, cur["version"])
     d.wipe()
+    stores.approvals.wipe()
     t0 = time.perf_counter()
     out = demo_seed.seed(store, d, stores.auth if accounts else None, demo_seed.SEED if seed is None else seed, now, log)
     out["seconds"] = round(time.perf_counter() - t0, 1)

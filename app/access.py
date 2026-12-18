@@ -14,9 +14,8 @@ new account automatically.
 """
 
 import re
-from datetime import datetime
 
-from plan import IST, Conflict, driver_of, find_trip, numbers, place, upgrade, view
+from plan import IST, Conflict, current as _clock_now, driver_of, find_trip, numbers, place, upgrade, view
 
 OFFICER_ACTIONS = {
     "count", "request", "ride", "withdraw", "reserve", "available", "unavailable", "pickup", "pickup_cancel",
@@ -58,7 +57,7 @@ ENDPOINTS.update({
     "GET /api/analytics": {"duty_officer"},
     # demonstration only: run.py answers 404 for all of these unless started with --demo
     "GET /api/demo/status": {"duty_officer"}, "GET /api/demo/changes": {"duty_officer"}, "POST /api/demo/scenario": {"duty_officer"},
-    "POST /api/demo/reset": {"duty_officer"}, "POST /api/demo/recalculate": {"duty_officer"},
+    "POST /api/demo/reset": {"duty_officer"}, "POST /api/demo/recalculate": {"duty_officer"}, "POST /api/demo/automation": {"duty_officer"},
 })
 # Phase 5B: routing, matching and simulation. Officer analysis is officer-only; a volunteer sees estimates for their own code.
 ENDPOINTS.update({
@@ -68,7 +67,15 @@ ENDPOINTS.update({
     "POST /api/routes/traffic": {"duty_officer"},
     "GET /api/routes/mine": {"volunteer"},
 })
-PUBLIC_ENDPOINTS = ("GET /api/public", "POST /api/auth/login", "POST /api/auth/register", "GET static",
+# Phase 5B.2: automated approval and verification. Officers see and decide; suppliers and volunteers use only the one-time-code steps of their own deliveries.
+ENDPOINTS.update({
+    **{f"GET /api/automation/{n}": {"duty_officer"} for n in ("summary", "evaluations", "evaluation", "orgs", "dispatch", "stock", "audit", "delivery")},
+    **{f"POST /api/automation/{n}": {"duty_officer"} for n in ("decision", "org", "org/revoke", "enrolment", "settings", "dispatch/run", "dispatch/post", "stock/verify", "otp/reissue", "ai/explain", "dispute/resolve")},
+    "GET /api/verify/mine": {"volunteer"}, "GET /api/verify/supplier": {"supplier"},
+    "POST /api/verify/collect": {"volunteer"}, "POST /api/verify/receipt": {"volunteer"}, "POST /api/verify/failed": {"volunteer"},
+    "POST /api/verify/handover": {"supplier"}, "POST /api/verify/return": {"supplier"}, "POST /api/verify/dispute": {"supplier", "volunteer"},
+})
+PUBLIC_ENDPOINTS = ("GET /api/public", "POST /api/auth/login", "POST /api/auth/register", "POST /api/auth/verify-contact", "POST /api/public/dispute", "GET static",
                     "POST /api/public/request", "POST /api/public/report", "POST /api/public/track", "POST /api/public/invite", "POST /api/public/invite/submit")
 
 
@@ -188,7 +195,7 @@ def clean_message(identity, reason, message):
 
 # ------------------------------------------------------------------ views
 def _iso_now():
-    return datetime.now(IST).isoformat(timespec="seconds")
+    return _clock_now().isoformat(timespec="seconds")
 
 
 def view_for(identity, doc, auth):
@@ -206,7 +213,7 @@ def _hub_row(h):
 
 
 def supplier_view(identity, doc, auth):
-    now = datetime.now(IST)
+    now = _clock_now()
     mine = auth.owned("hub", identity.id)
     v = view(doc, now)
     hubs = {k: _hub_row(h) | {"key": k} for k, h in v["hubs"].items() if k in mine}
@@ -295,7 +302,7 @@ def _eligible(v, p, volunteers, trips, code_key, now_iso):
 
 
 def volunteer_view(identity, doc, auth):
-    now = datetime.now(IST)
+    now = _clock_now()
     now_iso = now.isoformat(timespec="seconds")
     key = key_of(identity.code)
     v = view(doc, now)

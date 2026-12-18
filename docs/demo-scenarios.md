@@ -26,3 +26,7 @@ Scenario B was found by the Phase 5A tests to add a single requirement because i
 ## Honesty about results
 
 Planned blankets, criticality and backup coverage are produced by the exact branch-and-bound solver under its **unchanged** limits (300 000 nodes, 1.5 s per solve, 8 s per analysis). Where a result is bounded rather than proven, the text says so; see the measured table in [phase5A-report.md](phase5A-report.md). Everything here is simulated: it demonstrates the software, not real deliveries or real impact.
+
+## Approval and delivery scenarios (Phase 5B.2)
+
+Separate from the allocation scenarios above, **Approval Automation, Simulated scenarios** (Demo Mode only) runs thirteen scenarios through the real approval rules on simulated people, requests and stock: auto-approved existing supplier, unknown supplier needing verification, auto-activated eligible volunteer, duplicate volunteer registration, authenticated shelter request approved automatically, citizen report awaiting verification, duplicate blanket request, automatic pickup opportunity generation, volunteer claiming a pickup, one-time-code delivery confirmation, partial delivery, failed verification and urgent escalation. Each result is labelled SIMULATED, is stored in the demonstration stores only, and sends no email, SMS or other message. They are not available in Live Mode. See [automated approval engine](automated-approval-engine.md) and [phase 5B.2 report](phase5B2-report.md).

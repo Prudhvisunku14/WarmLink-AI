@@ -26,7 +26,7 @@ VOLUNTEER_NAV = ["Dashboard", "Available Pickups", "My Availability", "My Assign
                  "My Contributions", "Notifications", "Profile"]
 OFFICER_NAV = ["Command Centre", "Live Shelter Intelligence", "Weather Monitoring", "Live Operations Map", "Operations Analytics", "Demand Overview", "Incoming Requests", "Citizen Reports",
                "Verification Queue", "Verified Requirements", "Demand Map", "Shelter Requirements", "Supplier Management",
-               "Inventory Overview", "Volunteer Management", "Pickup Coordination", "Delivery Tracking", "Approval Requests",
+               "Inventory Overview", "Volunteer Management", "Pickup Coordination", "Delivery Tracking", "Approval Requests", "Approval Automation",
                "Allocation Optimisation", "Route Intelligence", "Backup Recommendations", "What-If Simulator", "Operational Data Readiness", "CSV and JSON Imports",
                "Activity History", "Settings"]
 VIEWPORTS = [(390, 844, True), (768, 1024, True), (1024, 768, False), (1440, 900, False), (1920, 1080, False)]
@@ -255,19 +255,27 @@ def register_accounts(ui, token):
     check("an invitation can be used only once", "invitation" in (ev("document.getElementById('authError').textContent") or "").lower())
 
 
+def approve_by_name(ui, name):
+    ui.ev("document.querySelector('#pendingCard [data-decide=approve][data-name=\"%s\"]').click()" % name)
+    check(f"approval of {name} asks for confirmation first", ui.wait_for("document.getElementById('confirm').open", 3))
+    ui.ev("document.getElementById('confirmYes').click()")
+
+
 def approve_supplier(ui):
     ev, wait_for = ui.ev, ui.wait_for
     check("officer signs in through the form", ui.login("duty_officer", {"email": OFFICER_EMAIL, "password": PASSWORD}))
-    check("the Duty Officer navigation has the twenty-six specified sections (Demonstration Control appears only in Demo Mode)", ui.nav_labels() == OFFICER_NAV, json.dumps(ui.nav_labels()))
+    check("the Duty Officer navigation has the twenty-six sections of earlier phases plus Approval Automation (Demonstration Control appears only in Demo Mode)", ui.nav_labels() == OFFICER_NAV, json.dumps(ui.nav_labels()))
     ui.goto("#approvals")
     wait_for("!!document.querySelector('#pendingCard [data-decide=approve]')", 10)
     row = ev("document.getElementById('pendingCard').innerText") or ""
     check("the pending supplier is listed with a masked login email", "Check Org" in row and "supplier-check@" not in row, row[:120])
     ui.shot("1440-approvals-pending")
-    ev("document.querySelector('#pendingCard [data-decide=approve]').click()")
-    check("approval asks for confirmation first", wait_for("document.getElementById('confirm').open", 3))
-    ev("document.getElementById('confirmYes').click()")
-    check("approving removes the supplier from the pending list", wait_for("!document.querySelector('#pendingCard [data-decide=approve]')", 8))
+    # a volunteer's registration also waits for an officer now, so each decision names the person it is about
+    approve_by_name(ui, "Check Org")
+    check("approving removes the supplier from the pending list", wait_for("!document.querySelector('#pendingCard [data-decide=approve][data-name=\"Check Org\"]')", 8))
+    check("the volunteer is still waiting: approving one account decided only that account", ev("!!document.querySelector('#pendingCard [data-decide=approve][data-name=\"CHK-VOL\"]')"))
+    approve_by_name(ui, "CHK-VOL")
+    check("approving removes the volunteer from the pending list", wait_for("!document.querySelector('#pendingCard [data-decide=approve]')", 8))
     ui.goto("#suppliers")
     check("Supplier Management shows the approved supplier as active with no collection points",
           wait_for("document.getElementById('view').innerText.includes('Check Org') && document.getElementById('view').innerText.includes('Active')", 8)

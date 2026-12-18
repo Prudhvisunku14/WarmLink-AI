@@ -351,3 +351,43 @@ Same rules as Phase 5B: local server only (live and `--demo`), session required,
 `POST /api/geo/mylocation` as a volunteer is limited to six updates an hour: `429 location_rate` with `Retry-After`. `GET /api/geo/mylocation` returns `{expired: true, state: "expired", lat: null, lon: null}` after the shift ends and deletes the stored position.
 
 Demonstration: `POST /api/demo/scenario` accepts scenarios A to Z and, for scenarios with a traffic condition (U and Z), returns `traffic` (what was applied, or `traffic_note` if the provider could not). `POST /api/demo/reset` also clears any simulated traffic.
+
+## Phase 5B.2 endpoints and changes
+
+Local server only. Every endpoint needs a session; `POST` needs `X-CSRF-Token` and a 4 KB body at most. Roles are enforced from the table in `app/access.py`; any other role gets `403 role`. Refusals use `{ok: false, message, reason}`; the reasons below are stable.
+
+### Duty Officer: Approval Automation
+
+| Endpoint | Returns or does |
+|---|---|
+| `GET /api/automation/summary` | `buckets{auto_approved, pending_verification, flagged, rejected, duplicate, escalated, overridden, total}`, `runs{evaluations, errors, dispatch_runs}`, `settings`, `mode{demo}`, `providers{contact, advisory}`, `tasks[]` (open officer tasks, urgent first), `urgent_tasks` |
+| `GET /api/automation/evaluations?bucket=&kind=&q=&offset=` | `items[]`: `id, kind, record_id, subject, decision, decision_label, rule_outcome ("7 of 8 rules passed"), urgent, state, next_action, actor, simulated, review` |
+| `GET /api/automation/evaluation?id=EV-000001` | The full evaluation: `validation, eligibility, risks[], rules[{id, label, passed, detail, on_fail}], explanation[], next_action, history[], audit[], advisory?, held, can[]` (the actions this officer may take now) |
+| `POST /api/automation/decision` | `{id, action: approve\|reject\|revoke\|review\|dismiss\|resolve, reason (5 or more characters)}`. `409 state` when the action does not apply (for example revoking a record that was never auto-approved) |
+| `GET /api/automation/orgs`, `POST /api/automation/org`, `POST /api/automation/org/revoke` | The verified-organisation register: add with `{name, org_type, registration_ref, evidence}`; withdraw with `{id, reason}` |
+| `POST /api/automation/enrolment` | `{org}` returns an `ENR-` code **once**, valid for 7 days, single use |
+| `POST /api/automation/settings` | `{supplier, volunteer, shelter_request, inventory, citizen_report (booleans), dispatch (off\|recommend\|post), delivery_verification (required\|optional)}` |
+| `GET /api/automation/dispatch`, `POST /api/automation/dispatch/run`, `POST /api/automation/dispatch/post` | The last run and log; run now; post a recommended pickup `{id}` (unclaimed) |
+| `GET /api/automation/stock`, `POST /api/automation/stock/verify` | Stock with provenance; `{hub, note, attested}` marks a count physically verified |
+| `GET /api/automation/delivery`, `POST /api/automation/otp/reissue`, `POST /api/automation/dispute/resolve` | Waiting steps and open disputes (never a code); `{unit, stage, reason}`; `{id, reason}` |
+| `GET /api/automation/audit` | Append-only audit entries |
+| `POST /api/automation/ai/explain` | `{id}` returns advisory wording and its provider; never changes anything |
+| `POST /api/demo/automation` | `{scenario}` runs one of the 13 simulated scenarios. Demo Mode only; `403` otherwise |
+
+### Volunteer and supplier: one-time-code delivery steps
+
+`GET /api/verify/mine` (volunteer), `GET /api/verify/supplier` (supplier), `POST /api/verify/collect|receipt|failed` (volunteer), `POST /api/verify/handover|return` (supplier), `POST /api/verify/dispute` (either). Bodies and reasons are in [delivery verification](delivery-verification.md). Reasons: `wrong_code` (400; never 401, which the page treats as a lost session), `code_expired` (410), `code_locked` (423), `code_used` (409), `disputed` (409), `ownership` (403), `invalid_transition` (409), `busy` (409).
+
+### Public
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/auth/verify-contact` | `{email, code}` finishes volunteer registration. The same answer for an unknown email and a wrong code; 30 attempts per address per window |
+| `POST /api/public/dispute` | `{reference, token, delivery, reason}` from a shelter's tracking page |
+
+### Changes to existing endpoints
+
+* `POST /api/auth/register` for a supplier accepts an optional `enrolment_code` and returns `status: active` only when the code is valid for a verified organisation; otherwise `pending`. For a volunteer it returns `pending` with a `contact` block (`required`, `available`, and in Demo Mode `shown_code` with a note that nothing was sent).
+* `POST /api` `pick`, `journey_pick` and `receive` from a supplier or volunteer return `409 verification_required` while delivery verification is `required`. Duty Officers keep them.
+* `POST /api` `count` from a supplier may return `200 duplicate` (same count within 10 minutes: nothing changed) or `409 held_for_review` (unusual count stored but not published).
+* `POST /api/public/track` accepts `CR-` references for citizen reports and returns status only; a request's tracking now includes the receipt codes of loads on the way.

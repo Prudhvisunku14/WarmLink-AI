@@ -44,11 +44,15 @@ from cities import CITIES, DEFAULT_CITY
 from feeds import IST
 from access import ENDPOINTS, Forbidden, check_volunteer_code, key_of, link_record, officer_directory, role_allowed
 import analytics as an
+import ai_provider
+import automation as auto_mod
+import contact as contact_mod
 import demand as dm
 import demo as demo_mod
 import geo
 import route_api
 import route_provider
+from approvals import ApprovalStore, Refused
 from auth import (AVAILABILITY, ORG_TYPES, VEHICLES, AuthError, LocalAuthProvider, _area, _choice)
 from service import (DynamoStore, SQLiteStore, analysis_view, execute, import_commit, import_preview, public_view,
                      secure_board, secure_execute, sync)
@@ -123,6 +127,17 @@ PROFILE_KEYS = {
 }
 
 
+def approvals_path(args):
+    """Where the automated-approval records live. The default is next to the accounts file, so a run that is given its own
+    --auth-db or --db (a test, a rehearsal) keeps its approval records there too, and never touches the project folder's own file."""
+    if args.approvals_db:
+        return Path(args.approvals_db)
+    for given in (args.auth_db, args.demand_db, args.db):
+        if given:
+            return Path(given).with_name("approvals.sqlite")
+    return BASE / "approvals.sqlite"
+
+
 def main():
     parser = argparse.ArgumentParser()
     dest = parser.add_mutually_exclusive_group()
@@ -131,6 +146,7 @@ def main():
     dest.add_argument("--db", help="SQLite file (default live-counts.sqlite in this folder)")
     parser.add_argument("--auth-db", help="SQLite file for accounts and sessions (default auth.sqlite in this folder)")
     parser.add_argument("--demand-db", help="SQLite file for incoming requests and citizen reports (default demand.sqlite in this folder)")
+    parser.add_argument("--approvals-db", help="SQLite file for automated-approval records (default approvals.sqlite in this folder)")
     parser.add_argument("--demo", action="store_true",
                         help="Demonstration mode: real public data plus SIMULATED relief operations, in separate storage under demo/ "
                              "(cannot be combined with --db, --auth-db, --demand-db, --ddb or --cloud)")
@@ -156,8 +172,8 @@ def main():
     route_provider.enable_road_graph(True, lambda m: print(m, flush=True))  # before the demo world is built, so every part agrees
     if args.check_sources:
         sys.exit(check_sources())
-    if args.demo and (args.db or args.auth_db or args.demand_db or args.ddb or args.cloud):
-        parser.error("--demo uses its own storage under the demo folder and cannot be combined with --db, --auth-db, --demand-db, --ddb or --cloud")
+    if args.demo and (args.db or args.auth_db or args.demand_db or args.approvals_db or args.ddb or args.cloud):
+        parser.error("--demo uses its own storage under the demo folder and cannot be combined with --db, --auth-db, --demand-db, --approvals-db, --ddb or --cloud")
     if (args.demo_dir or args.offline or args.reseed) and not args.demo:
         parser.error("--demo-dir, --offline and --reseed are only for --demo")
     demo_on, stores, cookie_name = bool(args.demo), None, "wl_session"
@@ -178,7 +194,7 @@ def main():
         auth, store = stores.auth, stores.store
     else:
         try:
-            demo_mod.guard_live(args.db, args.auth_db, args.demand_db)
+            demo_mod.guard_live(args.db, args.auth_db, args.demand_db, args.approvals_db)
         except demo_mod.IsolationError as exc:
             parser.error(str(exc))
         auth = LocalAuthProvider(Path(args.auth_db) if args.auth_db else BASE / "auth.sqlite")
@@ -235,6 +251,14 @@ def main():
                                   provider=provider)
     if routes is not None and provider.expensive:
         threading.Thread(target=routes.warm, name="route-warmup", daemon=True).start()
+    automation = None  # Phase 5B.2: automated approval, verification and dispatch intelligence (needs the local store)
+    if demand is not None:
+        import os
+        approvals = stores.approvals if demo_on else ApprovalStore(approvals_path(args))
+        automation = auto_mod.Automation(store, auth, demand, approvals, routes, demo=demo_on, contact=contact_mod.choose(demo_on, os.environ),
+                                         advisory=ai_provider.choose(os.environ))
+        print("Automation: " + ("switched off (WARMLINK_AUTOMATION=off)" if automation.settings().get("master_off") else
+              f"approval rules on; dispatch {automation.settings()['dispatch']}; contact verification: {automation.contact.label}"), flush=True)
     work = threading.Lock()  # one demonstration scenario, reset or recalculation at a time
     url = f"http://127.0.0.1:{args.port}"
     if not args.no_feeds:
@@ -340,7 +364,7 @@ def main():
             try:
                 if self.command == "GET" and path == "/api/public":
                     return self.public_api(query)
-                if path in ("/api/auth/login", "/api/auth/register"):
+                if path in ("/api/auth/login", "/api/auth/register", "/api/auth/verify-contact"):
                     return self.pre_auth(path)
                 if path.startswith("/api/public/"):
                     return self.public_post(path)
@@ -349,6 +373,8 @@ def main():
                 return
             except AuthError as exc:
                 return self.auth_error(exc)
+            except Refused as exc:
+                return self.fail(exc.status, str(exc), exc.reason, [("Retry-After", str(exc.retry_after))] if exc.retry_after else [])
             except Forbidden as exc:
                 return self.fail(403, str(exc), exc.reason)
             except dm.Invalid as exc:
@@ -382,16 +408,37 @@ def main():
             ip = self.client()
             name = path[len("/api/public/"):]
             if name == "request":
-                return self.reply(dm.submit_request(demand, store, body, ip), 201)
+                out = dm.submit_request(demand, store, body, ip)
+                if automation:
+                    automation.after_request(out["reference"], out["created"])
+                return self.reply(out, 201)
             if name == "report":
-                return self.reply(dm.submit_report(demand, body, ip), 201)
+                out = dm.submit_report(demand, body, ip)
+                if automation and out["created"]:
+                    import secrets
+                    tok = secrets.token_urlsafe(18)
+                    if automation.after_report(out["reference"], tok) is not None or automation.ap.report_track_status(out["reference"]):
+                        out["tracking_token"] = tok
+                        out["track_note"] = "Keep this reference and tracking code to see the status of your report. It is not a request for blankets."
+                return self.reply(out, 201)
             if name == "track":
-                return self.reply(dm.track(demand, store, body.get("reference"), body.get("token"), ip))
+                ref = body.get("reference")
+                if automation and isinstance(ref, str) and ref.startswith("CR-"):
+                    return self.reply(automation.track_report(ref, body.get("token"), ip))
+                if automation:
+                    return self.reply(automation.track_request(ref, body.get("token"), ip))
+                return self.reply(dm.track(demand, store, ref, body.get("token"), ip))
+            if name == "dispute" and automation:
+                return self.reply(automation.shelter_dispute(body.get("reference"), body.get("token"), body.get("delivery"), body.get("reason"), ip), 201)
             if name == "invite":
                 _, info = dm.invite_info(demand, body.get("token"), ip, store)
                 return self.reply(info)
             if name == "invite/submit":
-                return self.reply(dm.invite_submit(demand, store, body, ip), 201)
+                out = dm.invite_submit(demand, store, body, ip)
+                if automation and out.get("created"):
+                    verdict = automation.after_request(out["reference"], True)
+                    out["automatic"] = bool(verdict and verdict["decision"] == "auto_approved")
+                return self.reply(out, 201)
             return self.send_error(404)
 
         def demand_api(self, endpoint, ident, query):
@@ -399,7 +446,10 @@ def main():
                 return self.fail(501, "Demand tools are not available through the cloud relay yet.", "unsupported")
             q = {k: v[0] for k, v in parse_qs(query).items()}
             if endpoint == "GET /api/demand/summary":
-                return self.reply(dm.summary(demand, store))
+                out = dm.summary(demand, store)
+                if automation:
+                    out["notifications"] = automation.extend_notifications(out["notifications"])
+                return self.reply(out)
             if endpoint == "GET /api/demand/requests":
                 return self.reply(dm.list_requests(demand, q, store))
             if endpoint == "GET /api/demand/request":
@@ -540,6 +590,76 @@ def main():
                 return self.reply(routes.simulate(body))
             return self.send_error(404)
 
+        def automation_api(self, endpoint, ident, query):
+            """Approval Automation (Duty Officer) and one-time-code delivery confirmation (supplier and volunteer). Every handler calls the
+            same objects the rest of the server uses; ownership is checked inside them, from the session, never from the request body."""
+            if automation is None:
+                return self.fail(501, "Automation is not available through the cloud relay yet.", "unsupported")
+            q = {k: v[0] for k, v in parse_qs(query).items()}
+            A, V = automation, automation.verify
+            if self.command == "GET":
+                if endpoint == "GET /api/automation/summary":
+                    return self.reply(A.summary())
+                if endpoint == "GET /api/automation/evaluations":
+                    return self.reply(A.listing(q))
+                if endpoint == "GET /api/automation/evaluation":
+                    return self.reply(A.detail(q.get("id", "")))
+                if endpoint == "GET /api/automation/orgs":
+                    return self.reply(A.orgs())
+                if endpoint == "GET /api/automation/dispatch":
+                    return self.reply(A.dispatch_view())
+                if endpoint == "GET /api/automation/stock":
+                    return self.reply(A.stock_overview())
+                if endpoint == "GET /api/automation/audit":
+                    return self.reply(A.history(100))
+                if endpoint == "GET /api/automation/delivery":
+                    return self.reply(V.overview())
+                if endpoint == "GET /api/verify/mine":
+                    return self.reply(V.volunteer_view(ident))
+                if endpoint == "GET /api/verify/supplier":
+                    return self.reply(V.supplier_view(ident))
+                return self.send_error(404)
+            body = self.read_json(AUTH_BODY)
+            if body is None:
+                return self.send_error(400)
+            if endpoint == "POST /api/automation/decision":
+                return self.reply(A.act(ident, str(body.get("id") or ""), str(body.get("action") or ""), body.get("reason"), body))
+            if endpoint == "POST /api/automation/org":
+                return self.reply(A.add_org(ident, body), 201)
+            if endpoint == "POST /api/automation/org/revoke":
+                A.ap.revoke_org(str(body.get("id") or ""), ident.code, body.get("reason"))
+                return self.reply({"ok": True})
+            if endpoint == "POST /api/automation/enrolment":
+                return self.reply(A.issue_enrolment(ident, body), 201)
+            if endpoint == "POST /api/automation/settings":
+                return self.reply(A.set_settings(ident, body))
+            if endpoint == "POST /api/automation/dispatch/run":
+                return self.reply(A.run_dispatch("officer", ident.code))
+            if endpoint == "POST /api/automation/dispatch/post":
+                import dispatch as dispatch_mod
+                return self.reply(dispatch_mod.post_recommended(A, ident, str(body.get("id") or "")))
+            if endpoint == "POST /api/automation/stock/verify":
+                return self.reply(A.verify_stock(ident, body))
+            if endpoint == "POST /api/automation/dispute/resolve":
+                return self.reply(V.resolve_dispute(ident.code, str(body.get("id") or ""), body.get("reason")))
+            if endpoint == "POST /api/automation/otp/reissue":
+                return self.reply(V.reissue(ident.code, str(body.get("unit") or ""), str(body.get("stage") or ""), body.get("reason")))
+            if endpoint == "POST /api/automation/ai/explain":
+                return self.reply(A.explain_alert(str(body.get("id") or "")))
+            if endpoint == "POST /api/verify/collect":
+                return self.reply(V.collect(ident, str(body.get("unit") or ""), body.get("qty")))
+            if endpoint == "POST /api/verify/receipt":
+                return self.reply(V.receipt(ident, str(body.get("delivery") or ""), body.get("code"), body.get("qty")))
+            if endpoint == "POST /api/verify/failed":
+                return self.reply(V.failed(ident, str(body.get("delivery") or ""), body.get("reason")))
+            if endpoint == "POST /api/verify/handover":
+                return self.reply(V.handover(ident, str(body.get("unit") or ""), body.get("code"), body.get("qty")))
+            if endpoint == "POST /api/verify/return":
+                return self.reply(V.returned(ident, str(body.get("delivery") or ""), body.get("code"), body.get("qty")))
+            if endpoint == "POST /api/verify/dispute":
+                return self.reply(A.dispute_by(ident, str(body.get("unit") or ""), body.get("reason")), 201)
+            return self.send_error(404)
+
         def demo_api(self, endpoint, ident):
             """Demonstration controls. Exist only with --demo; answer 404 in live mode so the live application has no such surface."""
             if not demo_on:
@@ -550,7 +670,8 @@ def main():
                 return self.reply({"banner": demo_mod.BANNER, "info": info, "counts": w.get("counts", {}), "built_for": w.get("built_for"), "seed": w.get("seed"),
                                    "scenarios": demo_mod.scenario_list(), "analysis": demand.meta_get("demo_analysis"), "metrics": demo_mod.metrics(stores),
                                    "assumptions": w.get("assumptions", {}), "locations": w.get("locations", {}),
-                                   "showcase": demand.meta_get("demo_showcase", []) or []})
+                                   "showcase": demand.meta_get("demo_showcase", []) or [],
+                                   "automation_scenarios": __import__("demo_automation").listing(), "automation_runs": automation.ap.meta_get("scenario_runs", []) if automation else []})
             if endpoint == "GET /api/demo/changes":
                 return self.reply({"changes": demo_mod.changes(stores)})
             body = self.read_json(AUTH_BODY)
@@ -575,6 +696,9 @@ def main():
                     return self.reply({"counts": built["world"]["counts"], "seconds": built["seconds"]})
                 if endpoint == "POST /api/demo/recalculate":
                     return self.reply(demo_mod.recalculate(stores))
+                if endpoint == "POST /api/demo/automation":  # Phase 5B.2: a SIMULATED approval, verification or dispatch scenario (Demo Mode only)
+                    import demo_automation
+                    return self.reply(demo_automation.apply(automation, stores, str(body.get("scenario") or "")))
             finally:
                 work.release()
             return self.send_error(404)
@@ -590,22 +714,33 @@ def main():
             if path.endswith("login"):
                 token, ident = auth.login(body.get("email"), body.get("password"), self.client())
                 return self.reply({"account": ident.public(), "csrf": ident.csrf}, 200, [self.cookie(token)])
+            if path.endswith("verify-contact"):
+                if automation is None:
+                    return self.fail(501, "Contact verification is not available here.", "unsupported")
+                return self.reply(automation.verify_contact(body.get("email"), body.get("code"), self.client()))
             role = body.get("role")
             if role in ("supplier", "volunteer") and store is None:
                 return self.fail(501, "Supplier and volunteer accounts are not available through the cloud relay yet.", "unsupported")
             if role == "volunteer":
                 check_volunteer_code(store.get(), body.get("display_name") or "")
-            made = auth.register(role, body, self.client(), body.get("invitation"))
+            initial = automation.initial_status(role) if automation else None
+            made = auth.register(role, body, self.client(), body.get("invitation"), initial_status=initial)
             if role == "volunteer":
                 auth.claim("volunteer", key_of(body["display_name"]), made["id"])
             msg = {"pending": "Application received. A Duty Officer must approve it before you can sign in.",
                    "active": "Account created. You can sign in now."}[made["status"]]
-            return self.reply({"status": made["status"], "message": msg}, 201)
+            out = {"status": made["status"], "message": msg}
+            if automation and made["status"] == "pending" and role in ("supplier", "volunteer"):
+                extra = (automation.after_supplier_registration(made["id"], body) if role == "supplier" else automation.after_volunteer_registration(made["id"]))
+                if extra:
+                    out = {"status": extra["status"], "message": extra["message"], **({"contact": extra["contact"]} if extra.get("contact") else {}),
+                           **({"enrolment": extra["enrolment"]} if extra.get("enrolment") else {})}
+            return self.reply(out, 201)
 
         def protected(self, path, query):
             ident = auth.identify(self.token())
             endpoint = f"{self.command} {path}"
-            if endpoint not in ("GET /api", "POST /api") and not path.startswith(("/api/auth/", "/api/account/", "/api/officer/", "/api/import/", "/api/analysis", "/api/demand/", "/api/geo/", "/api/analytics", "/api/demo/", "/api/routes/")):
+            if endpoint not in ("GET /api", "POST /api") and not path.startswith(("/api/auth/", "/api/account/", "/api/officer/", "/api/import/", "/api/analysis", "/api/demand/", "/api/geo/", "/api/analytics", "/api/demo/", "/api/routes/", "/api/automation/", "/api/verify/")):
                 return self.send_error(404)
             if ident is None:
                 return self.fail(401, "Sign in required.", "unauthenticated")
@@ -665,7 +800,15 @@ def main():
                     return self.send_error(400)
                 if store is None and ident.role != "duty_officer":
                     return self.fail(501, "Role dashboards are not available through the cloud relay yet.", "unsupported")
+                if automation:
+                    blocked = automation.verification_gate(ident, body, getattr(store, "name", "")) or automation.guard_count(ident, body)
+                    if blocked:
+                        return self.reply(blocked, blocked["code"])
                 out = dispatch(ident, {**body, "by": ident.code} if store is None else body)
+                if automation and isinstance(out, dict):
+                    automation.after_count(ident, body, out)
+                    if out.get("code") == 200 and body.get("action") in ("available", "unavailable", "count", "request", "cancel", "return", "return_start", "receive", "claim"):
+                        automation.board_changed("command")
                 return self.reply(out, out["code"])
             if endpoint == "GET /api/analysis":
                 return self.reply(analysis())
@@ -691,6 +834,8 @@ def main():
                 return self.geo_api(endpoint, ident, query)
             if endpoint.split(" ", 1)[1].startswith("/api/routes/"):
                 return self.routes_api(endpoint, ident, query)
+            if endpoint.split(" ", 1)[1].startswith(("/api/automation/", "/api/verify/")):
+                return self.automation_api(endpoint, ident, query)
             if endpoint == "GET /api/analytics":
                 if demand is None:
                     return self.fail(501, "Analytics are not available through the cloud relay yet.", "unsupported")
@@ -704,7 +849,10 @@ def main():
             if store is None:
                 return self.fail(501, "Officer account tools are not available through the cloud relay yet.", "unsupported")
             if endpoint == "GET /api/officer/directory":
-                return self.reply(officer_directory(store.get(), auth))
+                out = officer_directory(store.get(), auth)
+                if automation:
+                    automation.directory_extra(out["pending"])
+                return self.reply(out)
             if endpoint == "GET /api/officer/audit":
                 return self.reply({"audit": auth.recent_audit(100)})
             body = self.read_json(AUTH_BODY)
@@ -715,6 +863,8 @@ def main():
                 if not decision or not isinstance(body.get("account_id"), str):
                     return self.send_error(400)
                 auth.set_status(ident.id, body["account_id"], decision)
+                if automation:
+                    automation.officer_decision(ident, body["account_id"], decision, body.get("reason"))
                 return self.reply({"ok": True})
             if endpoint == "POST /api/officer/invitation":
                 return self.reply(auth.create_invitation(ident.id, body.get("note")), 201)

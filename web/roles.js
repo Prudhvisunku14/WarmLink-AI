@@ -30,17 +30,19 @@ import * as analytics from "./views/analytics.js";
 import * as demo from "./views/demo.js";
 import * as routeintel from "./views/routeintel.js";
 import * as whatif from "./views/whatif.js";
+import * as automation from "./views/automation.js";
 import * as supplier from "./portal/supplier.js";
 import * as volunteer from "./portal/volunteer.js";
 import { S } from "./store.js";
 import { DIR } from "./views/approvals.js";
 import { slot as dmSlot } from "./views/demand-core.js";
+import { openCount as automationCount } from "./views/automation.js";
 const dmCount = () => { const c = dmSlot("summary").data?.counts; return c ? c.pending + c.reports_new : 0; };
 
 const OFFICER_VIEWS = {
   command, intelligence, collection, requests, volunteers, deliveries, inventory, activity, sources,
   settings: settingsView, suppliers, approvals, readiness, imports, optimisation, backups, pickups,
-  demand, incoming, reports: citizenReports, queue, verified, demandmap, opsmap, analytics, demo, routeintel, whatif,
+  demand, incoming, reports: citizenReports, queue, verified, demandmap, opsmap, analytics, demo, routeintel, whatif, automation,
 };
 
 // The Duty Officer sections. `arg` distinguishes two entries that share a screen; `demoOnly` entries exist only when the server
@@ -65,6 +67,7 @@ const OFFICER_NAV = [
   { group: "Operations", route: "pickups", label: "Pickup Coordination", icon: "requests" },
   { group: "Operations", route: "deliveries", label: "Delivery Tracking", icon: "deliveries", count: "deliveries" },
   { group: "Operations", route: "approvals", label: "Approval Requests", icon: "bell", count: "approvals" },
+  { group: "Operations", route: "automation", label: "Approval Automation", icon: "check", count: "automation" },
   { group: "Optimisation", route: "optimisation", label: "Allocation Optimisation", icon: "operations" },
   { group: "Optimisation", route: "routeintel", label: "Route Intelligence", icon: "pin" },
   { group: "Optimisation", route: "backups", label: "Backup Recommendations", icon: "alert" },
@@ -87,6 +90,7 @@ export const ROLES = {
       deliveries: S.board?.ops ? S.board.ops.totals.active_deliveries : 0,
       approvals: DIR.data ? DIR.data.pending.length : 0,
       demand: dmCount(),
+      automation: automationCount(),
     }),
   },
   supplier: { label: "Supplier", home: supplier.HOME, nav: supplier.NAV, views: supplier.VIEWS, publicViews: new Set(), boardViews: new Set(Object.keys(supplier.VIEWS)), counts: supplier.COUNTS },

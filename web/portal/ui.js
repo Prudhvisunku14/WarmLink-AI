@@ -4,7 +4,7 @@
 // account may do, so nothing here is a permission check.
 import { $, safe, icon, num, when } from "../util.js";
 import { S, acceptBoard, announce } from "../store.js";
-import { sendCommand, newCommandId } from "../api.js";
+import { sendCommand, newCommandId, officerPost } from "../api.js";
 
 export const toast = (text, error = false) => window.dispatchEvent(new CustomEvent("warmlink-toast", { detail: { text, error } }));
 export const redraw = () => window.dispatchEvent(new Event("warmlink-rerender"));
@@ -81,6 +81,22 @@ export function openCommandForm({ title, hint = "", fields = "", attest, build, 
   return true;
 }
 
+// A confirmation that needs a one-time code (handover, collection, receipt, return). It posts to a /api/verify/... endpoint instead of the board
+// command endpoint; the server checks the code, the account and the quantity, and changes the ledger only when everything agrees.
+export function openCodeForm({ title, hint = "", fields = "", attest, path, build, saved }) {
+  F = { post: { path, build }, saved, sending: false };
+  $("pformTitle").textContent = title;
+  $("pformHint").textContent = hint;
+  $("pformInputs").innerHTML = fields;
+  $("pformAttest").textContent = attest;
+  $("pformError").innerHTML = "";
+  $("pentry").reset();
+  const dlg = $("pform");
+  dlg.showModal();
+  dlg.querySelector("input:not([type=hidden]):not([type=checkbox]), select, textarea")?.focus();
+  return true;
+}
+
 export function initCommandForm() {
   $("pformClose").innerHTML = icon("close");
   const close = () => { F = null; $("pform").close(); };
@@ -96,6 +112,30 @@ export function initCommandForm() {
       return;
     }
     const values = Object.fromEntries(new FormData(form));
+    if (F.post) {
+      const body = F.post.build(values);
+      if (body.error) { $("pformError").innerHTML = `<p><b>${safe(body.error)}</b></p>`; return; }
+      F.sending = true;
+      $("pformSave").disabled = true;
+      $("pformSave").textContent = "Checking…";
+      try {
+        const data = await officerPost(F.post.path, body);
+        const done = F.saved;
+        close();
+        toast(data.message || (data.complete === false ? `Recorded. ${num(data.remaining ?? 0)} still to deliver.` : "Confirmed."));
+        window.dispatchEvent(new Event("warmlink-refresh"));
+        done?.(data);
+        redraw();
+      } catch (err) {
+        $("pformError").innerHTML = `<p><b>${safe(err.message)}</b></p>`;
+        form.elements.confirmed.checked = false;
+      } finally {
+        if (F) F.sending = false;
+        $("pformSave").disabled = false;
+        $("pformSave").textContent = "Confirm";
+      }
+      return;
+    }
     const built = F.build(values);
     if (built.error) { $("pformError").innerHTML = `<p><b>${safe(built.error)}</b></p>`; return; }
     const cmd = { version: F.version, id: F.id, confirmed: true, item: "blankets", city: "delhi", ...built };

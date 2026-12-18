@@ -6,7 +6,8 @@ import { safe, num, when, icon } from "../util.js";
 import { emptyState, skeleton, boardError, sectionHead, tile, recordBadge, origin } from "../components.js";
 import { S } from "../store.js";
 import { A, updateProfile } from "../auth.js";
-import { openCommandForm, field, dateTimeField, tableOf, stateTag, toast } from "./ui.js";
+import { openCommandForm, openCodeForm, field, dateTimeField, tableOf, stateTag, toast } from "./ui.js";
+import { officerGet as getJson } from "../api.js";
 import { passwordCard, passwordSubmit } from "../views/settings.js";
 import { orgLabel } from "../views/approvals.js";
 import { locationPanel, mountLocationPanel } from "./location.js";
@@ -192,9 +193,42 @@ const collections = {
   },
 };
 
+// Handover and return are confirmed with the volunteer's one-time code (shown on the volunteer's own screen), so they cannot be confirmed from a distance.
+const VS = { data: null, at: 0, pending: false };
+function verifyUnits() {
+  if (!VS.pending && Date.now() - VS.at > 15000) {
+    VS.pending = true;
+    getJson("/api/verify/supplier").then((d) => { VS.data = d; }).catch(() => { VS.data = null; }).finally(() => { VS.at = Date.now(); VS.pending = false; window.dispatchEvent(new Event("warmlink-rerender")); });
+  }
+  return VS.data?.units || [];
+}
+const statusOf = (u) => (u.dispute ? "A problem was reported; a Duty Officer is reviewing it." : u.locked ? "The code is locked; ask a Duty Officer for a new one."
+  : u.supplier_confirmed ? `You confirmed ${num(u.supplier_confirmed.qty)}. Waiting for the volunteer to confirm what they received.` : "Waiting for you: ask the volunteer for the code on their screen.");
+function codeHandover(unit, qty, who) {
+  openCodeForm({
+    title: "Confirm handover", path: "/api/verify/handover",
+    hint: `${who} Ask the volunteer for the code on THEIR screen and type it with the quantity you actually handed over. If it is fewer than reserved, the rest stays in your stock.`,
+    fields: `${field("code", "Volunteer's handover code", 'inputmode="numeric" autocomplete="off" maxlength="12" required', "Six digits, single use, locked after five wrong attempts.")}
+      ${field("quantity", "Blankets handed over", `type="number" inputmode="numeric" min="1" max="${qty}" step="1" value="${qty}" required`, `Reserved: ${num(qty)}.`)}`,
+    attest: "The volunteer is here and has physically taken this quantity from my collection point.",
+    build: (f) => { const q = Number(f.quantity); return Number.isInteger(q) && q >= 1 && q <= qty ? { unit, code: f.code.trim(), qty: q } : { error: `Enter a whole number from 1 to ${qty}.` }; },
+  });
+}
+function codeReturn(u) {
+  openCodeForm({
+    title: "Confirm returned blankets", path: "/api/verify/return",
+    hint: "The volunteer is bringing undelivered blankets back. Ask for the return code on their screen and type it with the quantity you received back. The collection point is then flagged for a fresh count.",
+    fields: `${field("code", "Volunteer's return code", 'inputmode="numeric" autocomplete="off" maxlength="12" required')}
+      ${field("quantity", "Blankets received back", `type="number" inputmode="numeric" min="0" max="${u.qty}" step="1" value="${u.qty}" required`, `Expected up to ${num(u.qty)}.`)}`,
+    attest: "The volunteer is here and I counted these blankets back into my stock.",
+    build: (f) => { const q = Number(f.quantity); return Number.isInteger(q) && q >= 0 && q <= u.qty ? { delivery: u.unit, code: f.code.trim(), qty: q } : { error: `Enter a whole number from 0 to ${u.qty}.` }; },
+  });
+}
+
 function tripHandoverForm(jid) {
   const unit = dueUnits().find((u) => u.trip === jid);
   if (!unit) { toast("That collection changed. Review the latest list.", true); return; }
+  if (unit) { codeHandover(jid, unit.qty, `One volunteer collects every load of this trip (${num(unit.loads.length)} loads) in one handover.`); return; }
   openCommandForm({
     title: "Confirm handover of the whole trip",
     hint: `One volunteer collects every load of this trip at once. If any load was not handed over in full, close this and confirm each load separately.`,
@@ -208,6 +242,7 @@ function tripHandoverForm(jid) {
 function handoverForm(id) {
   const d = S.board.deliveries.find((x) => x.id === id);
   if (!d || d.state !== "reserved") { toast("That collection changed. Review the latest list.", true); return; }
+  if (d) { codeHandover(d.id, d.qty, `${d.hub_name} → ${d.site_name}.`); return; }
   openCommandForm({
     title: "Confirm handover",
     hint: `${d.hub_name} → ${d.site_name}. Record what the volunteer actually took. If it is fewer than reserved, the rest stays in your stock.`,
@@ -229,11 +264,17 @@ const handover = {
     const cards = dueUnits().map((u) => u.trip ? `<article class="dl-card"><div class="rec-head"><div><h3>Trip ${safe(u.trip)}</h3><p class="muted small">${safe(u.loads[0].hub_name)} → ${num(u.loads.length)} shelters</p></div>${stateTag("reserved")}</div>
       <p class="small"><b>${num(u.qty)}</b> blankets in ${num(u.loads.length)} loads reserved for volunteer <b>${safe(u.volunteer)}</b> · collect by ${when(u.loads[0].expires || u.loads[0].depart)}</p>
       <ol class="mt-stops" aria-label="Loads of this trip">${u.loads.map((d) => `<li><span><b>${safe(d.site_name)}</b> <span class="muted small">${num(d.qty)} blankets</span></span></li>`).join("")}</ol>
-      <div class="controls"><button type="button" class="btn primary" data-p="trip-handover" data-id="${safe(u.trip)}">Confirm handover of the whole trip</button></div></article>` : ((d) => `<article class="dl-card"><div class="rec-head"><div><h3>${safe(d.id)}</h3><p class="muted small">${safe(d.hub_name)} → ${safe(d.site_name)}</p></div>${stateTag("reserved")}</div>
+      <div class="controls"><button type="button" class="btn primary" data-p="trip-handover" data-id="${safe(u.trip)}">Confirm handover of the whole trip (code)</button></div></article>` : ((d) => `<article class="dl-card"><div class="rec-head"><div><h3>${safe(d.id)}</h3><p class="muted small">${safe(d.hub_name)} → ${safe(d.site_name)}</p></div>${stateTag("reserved")}</div>
       <p class="small"><b>${num(d.qty)}</b> blankets reserved for volunteer <b>${safe(d.volunteer)}</b> · collect by ${when(d.expires || d.depart)}</p>
-      <div class="controls"><button type="button" class="btn primary" data-p="handover" data-id="${safe(d.id)}">Confirm handover</button></div></article>`)(u.single)).join("");
-    return `<section class="card">${sectionHead("Waiting for collection", "Confirm only after the blankets have physically left your collection point.")}
-      ${cards ? `<div class="dl-grid">${cards}</div>` : emptyState("No handovers due", "When a volunteer reserves a load from your stock it appears here.")}</section>`;
+      <div class="controls"><button type="button" class="btn primary" data-p="handover" data-id="${safe(d.id)}">Confirm handover (code)</button></div></article>`)(u.single)).join("");
+    const back = verifyUnits().filter((u) => u.stage === "return").map((u) => `<article class="dl-card"><div class="rec-head"><div><h3>Return ${safe(u.unit)}</h3><p class="muted small">${safe(u.hub)}</p></div>${stateTag("returning")}</div>
+      <p class="small">Volunteer <b>${safe(u.volunteer)}</b> is bringing back up to <b>${num(u.qty)}</b> blankets. ${safe(statusOf(u))}</p>
+      <div class="controls"><button type="button" class="btn primary" data-p="return" data-id="${safe(u.unit)}">Confirm returned blankets (code)</button></div></article>`).join("");
+    const waiting = verifyUnits().filter((u) => u.stage === "handover" && u.supplier_confirmed && !u.volunteer_confirmed).map((u) => `<li>${safe(u.unit)}: ${safe(statusOf(u))}</li>`).join("");
+    return `<section class="card">${sectionHead("Waiting for collection", "Confirm with the volunteer's one-time code, only when they are at your collection point and the blankets are leaving.")}
+      ${waiting ? `<ul class="plain-list" role="status">${waiting}</ul>` : ""}
+      ${cards ? `<div class="dl-grid">${cards}</div>` : emptyState("No handovers due", "When a volunteer reserves a load from your stock it appears here.")}</section>
+      ${back ? `<section class="card">${sectionHead("Returns to confirm", "Blankets a volunteer could not deliver and is bringing back.")}<div class="dl-grid">${back}</div></section>` : ""}`;
   },
   click: (e) => pClick(e),
 };
@@ -278,6 +319,7 @@ function pClick(e) {
   if (b.dataset.p === "count") countForm(b.dataset.key || "");
   if (b.dataset.p === "handover") handoverForm(b.dataset.id);
   if (b.dataset.p === "trip-handover") tripHandoverForm(b.dataset.id);
+  if (b.dataset.p === "return") { const u = verifyUnits().find((x) => x.unit === b.dataset.id && x.stage === "return"); if (u) codeReturn(u); }
   return false;
 }
 for (const v of [dashboard, collections, pickups, history]) v.click = pClick;

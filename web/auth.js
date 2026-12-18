@@ -54,6 +54,7 @@ export async function login(email, password) {
 }
 
 export const register = (payload) => call("/api/auth/register", payload);
+export const verifyContact = (payload) => call("/api/auth/verify-contact", payload);
 export const changePassword = (current, next) => call("/api/auth/password", { current, new: next });
 export const updateProfile = (patch) => call("/api/account/profile", patch).then((r) => {
   if (r.status === 200) { A.account = r.data.account; emit(); }

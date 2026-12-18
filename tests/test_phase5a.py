@@ -124,7 +124,7 @@ class TestIsolation(unittest.TestCase):
         for p in env.paths.values():
             self.assertEqual(p.parent, MASTER.resolve())
             self.assertNotEqual(p.parent, ROOT.resolve())
-        self.assertEqual(sorted(demo.FILES.values()), ["auth.sqlite", "board.sqlite", "demand.sqlite"])
+        self.assertEqual(sorted(demo.FILES.values()), ["approvals.sqlite", "auth.sqlite", "board.sqlite", "demand.sqlite"])
         self.assertTrue(demo.inside_demo(MASTER / "demand.sqlite"))
         self.assertFalse(demo.inside_demo(ROOT / "live-counts.sqlite"))
 

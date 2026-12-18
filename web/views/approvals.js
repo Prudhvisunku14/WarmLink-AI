@@ -51,9 +51,9 @@ const decisionButtons = (a) => {
 function pending(d) {
   const rows = d.pending.map((a) => `<tr><th scope="row"><span class="cell-name">${safe(a.display_name)}</span><span class="muted small">${safe(a.code)} · ${safe(ROLE[a.role])}</span></th>
     <td>${safe(orgLabel(a.profile.org_type))}</td><td class="hide-sm">${safe(a.profile.collection_area || "—")}</td><td class="hide-md">${safe(a.email)}</td><td class="hide-md">${when(a.created)}</td><td>${decisionButtons(a)}</td></tr>`);
-  return `<section class="card" id="pendingCard">${sectionHead("Awaiting your approval", "Suppliers cannot sign in or record stock until a Duty Officer approves them. Check the organisation before approving.")}
+  return `<section class="card" id="pendingCard">${sectionHead("Awaiting your approval", "Suppliers and volunteers cannot sign in until a Duty Officer approves them (or, for a supplier, until an enrolment code you issued after checking the organisation is entered). Check the organisation or volunteer before approving.")}
     ${tableOf(["Organisation", "Type", "<span class=\"hide-sm\">Collection area</span>", "<span class=\"hide-md\">Login email</span>", "<span class=\"hide-md\">Applied</span>", "<span class=\"sr\">Decision</span>"], rows,
-      emptyState("No pending approvals", "New supplier registrations appear here. Volunteers are active as soon as they register, and Duty Officers join only by invitation."))}</section>`;
+      emptyState("No pending approvals", "New supplier and volunteer registrations appear here unless the rules in Approval Automation have already approved them. Duty Officers join only by invitation."))}</section>`;
 }
 
 function invitations(d) {

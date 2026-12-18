@@ -103,3 +103,19 @@ Registration cannot set a role other than `supplier` or `volunteer`, and `duty_o
 | `/api/demo/*` | 401 (404 in Live Mode) | Demo Mode only | 403 | 403 |
 
 Suppliers and volunteers never see the map or other people's positions. A volunteer's position is shift-scoped and expires. Demonstration accounts exist only in `demo/auth.sqlite`; Live Mode cannot authenticate them. Covered by `tests/test_phase5a.py` (`TestLocationManagement`, `TestMapPayload`, `TestDemoServer`, `TestIsolation`).
+
+## Phase 5B.2 additions
+
+No role was added; there are still exactly Duty Officer, Supplier and Volunteer.
+
+| Endpoint group | Duty Officer | Supplier | Volunteer |
+|---|---|---|---|
+| `/api/automation/*` (summary, decisions, override, revoke, organisations, enrolment codes, settings, dispatch, audit, disputes) | Yes | No (403) | No (403) |
+| `POST /api/verify/handover`, `/api/verify/return` | No | Own collection points only | No (403) |
+| `POST /api/verify/collect`, `/receipt`, `/failed` | No | No (403) | Own assignments only |
+| `GET /api/verify/mine` | No | No | Yes (own codes only) |
+| `GET /api/verify/supplier` | No | Yes (own deliveries) | No |
+| `POST /api/verify/dispute` | Resolves through `/api/automation/dispute/resolve` | Own deliveries | Own assignments |
+| `/api/demo/automation` (simulated scenarios) | Demo Mode only | No | No |
+
+Officers never see a delivery code. A volunteer sees only the handover and return codes for their own load; a shelter sees only its own receipt code. Anonymous callers get 401 or 403 on all of these.
