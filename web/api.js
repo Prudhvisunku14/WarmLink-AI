@@ -2,6 +2,7 @@
 // response contract lives in one place (docs/api-contracts.md).
 
 import { A, endSession } from "./auth.js";
+import { apiUrl } from "./runtime-config.js";
 
 export class ApiError extends Error {
   constructor(message, status = 0) {
@@ -28,7 +29,7 @@ async function json(res) {
 export async function getBoard() {
   let res;
   try {
-    res = guard(await fetch("/api", { cache: "no-store" }));
+    res = guard(await fetch(apiUrl("/api"), { cache: "no-store" }));
   } catch {
     throw new ApiError("Cannot reach the WarmLink server.");
   }
@@ -40,7 +41,7 @@ export async function getBoard() {
 export async function getPublic(city) {
   let res;
   try {
-    res = await fetch(`/api/public?city=${encodeURIComponent(city)}`, { cache: "no-store" });
+    res = await fetch(apiUrl(`/api/public?city=${encodeURIComponent(city)}`), { cache: "no-store" });
   } catch {
     throw new ApiError("Cannot reach the WarmLink server.");
   }
@@ -52,7 +53,7 @@ export async function getPublic(city) {
 export async function getAnalysis() {
   let res;
   try {
-    res = guard(await fetch("/api/analysis", { cache: "no-store" }));
+    res = guard(await fetch(apiUrl("/api/analysis"), { cache: "no-store" }));
   } catch {
     throw new ApiError("Cannot reach the WarmLink server.");
   }
@@ -65,7 +66,7 @@ export async function getAnalysis() {
 export async function sendCommand(command) {
   let res;
   try {
-    res = guard(await fetch("/api", {
+    res = guard(await fetch(apiUrl("/api"), {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": A.csrf },
       body: JSON.stringify(command),
@@ -86,7 +87,7 @@ export const newCommandId = () => crypto.randomUUID();
 async function importCall(path, body) {
   let res;
   try {
-    res = guard(await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": A.csrf }, body: JSON.stringify(body) }));
+    res = guard(await fetch(apiUrl(path), { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": A.csrf }, body: JSON.stringify(body) }));
   } catch {
     throw new ApiError("Cannot reach the WarmLink server.");
   }
@@ -99,14 +100,14 @@ export const importCommit = (body) => importCall("/api/import/commit", body);
 // Duty Officer account tools. Every call is authorised again on the server.
 export async function officerGet(path) {
   let res;
-  try { res = guard(await fetch(path, { cache: "no-store" })); } catch { throw new ApiError("Cannot reach the WarmLink server."); }
+  try { res = guard(await fetch(apiUrl(path), { cache: "no-store" })); } catch { throw new ApiError("Cannot reach the WarmLink server."); }
   if (!res.ok) throw new ApiError(`Request failed (${res.status}).`, res.status);
   return json(res);
 }
 export async function officerPost(path, body) {
   let res;
   try {
-    res = guard(await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": A.csrf }, body: JSON.stringify(body) }));
+    res = guard(await fetch(apiUrl(path), { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": A.csrf }, body: JSON.stringify(body) }));
   } catch { throw new ApiError("Cannot reach the WarmLink server."); }
   const data = await json(res);
   if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status}).`, res.status);

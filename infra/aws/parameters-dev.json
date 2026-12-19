@@ -1,0 +1,13 @@
+[
+  {"ParameterKey": "Environment", "ParameterValue": "dev"},
+  {"ParameterKey": "ProjectName", "ParameterValue": "warmlink"},
+  {"ParameterKey": "CostCenter", "ParameterValue": "hackathon"},
+  {"ParameterKey": "PublicOrigin", "ParameterValue": ""},
+  {"ParameterKey": "LogRetentionDays", "ParameterValue": "14"},
+  {"ParameterKey": "SchedulesEnabled", "ParameterValue": "false"},
+  {"ParameterKey": "CloudFrontPriceClass", "ParameterValue": "PriceClass_100"},
+  {"ParameterKey": "BedrockModelId", "ParameterValue": ""},
+  {"ParameterKey": "LocationEnabled", "ParameterValue": "false"},
+  {"ParameterKey": "ApiThrottleRate", "ParameterValue": "10"},
+  {"ParameterKey": "ApiThrottleBurst", "ParameterValue": "20"}
+]

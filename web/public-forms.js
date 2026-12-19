@@ -4,6 +4,7 @@
 // The token is shown once on screen. It is never written to localStorage or sessionStorage.
 import { $, safe, num, when, icon } from "./util.js";
 import { S } from "./store.js";
+import { apiUrl } from "./runtime-config.js";
 
 const ORG = { government_shelter: "Government night shelter (DUSIB)", ngo_shelter: "NGO-operated shelter", community_centre: "Community relief centre", other_authorised: "Other authorised relief organisation" };
 const URG = { low: "Low: can wait several days", normal: "Normal: within a few days", high: "High: within a day", critical: "Critical: tonight" };
@@ -244,7 +245,7 @@ function showErrors(f, e) {
 async function post(path, body) {
   let res;
   try {
-    res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    res = await fetch(apiUrl(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   } catch { return { status: 0, data: { error: "Cannot reach the WarmLink server. Your entries are kept: try again." } }; }
   let data = {};
   try { data = await res.json(); } catch { /* generic below */ }

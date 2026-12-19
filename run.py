@@ -6,6 +6,7 @@ import json
 import sys
 import threading
 import time
+import types
 import webbrowser
 from datetime import datetime
 from http.cookies import SimpleCookie
@@ -138,7 +139,7 @@ def approvals_path(args):
     return BASE / "approvals.sqlite"
 
 
-def main():
+def make_parser():
     parser = argparse.ArgumentParser()
     dest = parser.add_mutually_exclusive_group()
     dest.add_argument("--ddb", help="Example http://127.0.0.1:8000 (local only)")
@@ -168,16 +169,51 @@ def main():
     )
     parser.add_argument("--port", default=8080, type=int)
     parser.add_argument("--open", action="store_true")
+    return parser
+
+
+class LocalServer(ThreadingHTTPServer):
+    # A page load opens dozens of connections at once. The default backlog of 5 lets Windows refuse some of them while a
+    # background route calculation is holding the interpreter, which showed up as a blank page on the first load.
+    request_queue_size = 128
+
+
+def main():
+    parser = make_parser()
     args = parser.parse_args()
     route_provider.enable_road_graph(True, lambda m: print(m, flush=True))  # before the demo world is built, so every part agrees
     if args.check_sources:
         sys.exit(check_sources())
+    app = build(args, parser)
+    server = LocalServer(("127.0.0.1", args.port), app.Web)
+    print(f"WarmLink AI  {app.url}   /   Ctrl+C to stop", flush=True)
+    if app.demo_on:
+        print(demo_mod.BANNER, flush=True)
+        print(f"  Simulated data lives in {app.stores.env.root} (the live databases are not opened).", flush=True)
+    print(f"  Map background: {'OpenStreetMap tiles, requested by your browser' if args.map_tiles == 'osm' else 'none (no external requests)'}", flush=True)
+    if args.open:
+        webbrowser.open(app.url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()
+
+
+def build(args, parser=None, inject=None):
+    """Assemble the application: stores, rules, and the request handler class `Web`. Returns a namespace (Web, url, demo_on, stores, store, auth, demand, automation, routes).
+
+    `inject` is for the AWS Lambda adapter (app/aws/lambda_handler.py) and is None for every local run, which behaves exactly as before. It supplies already-built
+    stores (`store`, `auth`, `demand`, `approvals`), optionally `provider`, `contact`, `advisory`, `hosts` (the Host header values to accept; None accepts any, because
+    API Gateway has already routed the request) and `origins` (the Origin values a state-changing request may carry), and `cookie_name`. With it no thread is started."""
+    parser = parser or make_parser()
     if args.demo and (args.db or args.auth_db or args.demand_db or args.approvals_db or args.ddb or args.cloud):
         parser.error("--demo uses its own storage under the demo folder and cannot be combined with --db, --auth-db, --demand-db, --approvals-db, --ddb or --cloud")
     if (args.demo_dir or args.offline or args.reseed) and not args.demo:
         parser.error("--demo-dir, --offline and --reseed are only for --demo")
-    demo_on, stores, cookie_name = bool(args.demo), None, "wl_session"
-    if demo_on:
+    demo_on, stores, cookie_name = bool(args.demo), None, (inject or {}).get("cookie_name", "wl_session")
+    if inject:
+        demo_on, auth, store = False, inject["auth"], inject["store"]
+    elif demo_on:
         try:
             env = demo_mod.prepare(Path(args.demo_dir) if args.demo_dir else BASE / "demo")
         except demo_mod.IsolationError as exc:
@@ -226,7 +262,7 @@ def main():
         analysis = lambda: remote({"analysis": True})
         importer_api = None  # import is local-coordinator only
     else:
-        store = (
+        store = inject["store"] if inject else (
             DynamoStore("WarmLinkLive", args.ddb)
             if args.ddb
             else SQLiteStore(Path(args.db) if args.db else BASE / "live-counts.sqlite")
@@ -238,25 +274,29 @@ def main():
         importer_api = {"preview": lambda body: import_preview(store, body), "commit": lambda body: import_commit(store, body)}
 
     demand = None
-    if demo_on:
+    if inject:
+        demand = inject["demand"]       # purging is a scheduled job in the AWS deployment, not something every cold start does
+    elif demo_on:
         demand = stores.demand
         demand.purge()
     elif store is not None:  # incoming requests need the local store; the cloud relay has no demand storage yet
         demand = dm.DemandStore(Path(args.demand_db) if args.demand_db else BASE / "demand.sqlite")
         demand.purge()
     if demand is not None:
-        provider = route_provider.choose(demo_on)
+        provider = (inject or {}).get("provider") or route_provider.choose(demo_on)
         print("Routing: " + route_provider.KIND_LABEL[provider.kind] + " (" + provider.name + ")", flush=True)
         routes = route_api.Routes(store, demand, auth, demo_on, roster=(lambda: demo_mod.roster_profile(demand)) if demo_on else None,
                                   provider=provider)
-    if routes is not None and provider.expensive:
+    if routes is not None and provider.expensive and not inject:
         threading.Thread(target=routes.warm, name="route-warmup", daemon=True).start()
     automation = None  # Phase 5B.2: automated approval, verification and dispatch intelligence (needs the local store)
     if demand is not None:
         import os
-        approvals = stores.approvals if demo_on else ApprovalStore(approvals_path(args))
-        automation = auto_mod.Automation(store, auth, demand, approvals, routes, demo=demo_on, contact=contact_mod.choose(demo_on, os.environ),
-                                         advisory=ai_provider.choose(os.environ))
+        approvals = inject["approvals"] if inject else stores.approvals if demo_on else ApprovalStore(approvals_path(args))
+        automation = auto_mod.Automation(store, auth, demand, approvals, routes, demo=demo_on,
+                                         contact=inject.get("contact") if inject and inject.get("contact") else contact_mod.choose(demo_on, os.environ),
+                                         advisory=inject.get("advisory") if inject and inject.get("advisory") else ai_provider.choose(os.environ),
+                                         background=not inject)
         print("Automation: " + ("switched off (WARMLINK_AUTOMATION=off)" if automation.settings().get("master_off") else
               f"approval rules on; dispatch {automation.settings()['dispatch']}; contact verification: {automation.contact.label}"), flush=True)
     work = threading.Lock()  # one demonstration scenario, reset or recalculation at a time
@@ -275,6 +315,9 @@ def main():
         threading.Thread(target=refresh_loop, daemon=True).start()
 
     geocoders = geo.default_providers()
+
+    allowed_hosts = (inject or {}).get("hosts", (f"127.0.0.1:{args.port}", f"localhost:{args.port}"))
+    allowed_origins = (inject or {}).get("origins") or (url, f"http://localhost:{args.port}")
 
     def live_profile(kind, key):
         owner = auth.owner_of(kind, key)
@@ -306,7 +349,7 @@ def main():
 
         # ------------------------------------------------------------ helpers
         def same_origin(self):
-            return (self.headers.get("Origin") in (url, f"http://localhost:{args.port}")
+            return (self.headers.get("Origin") in allowed_origins
                     and self.headers.get_content_type() == "application/json")
 
         def read_json(self, limit):
@@ -349,10 +392,7 @@ def main():
 
         # ------------------------------------------------------------ routing
         def handle_request(self):
-            if self.headers.get("Host") not in (
-                f"127.0.0.1:{args.port}",
-                f"localhost:{args.port}",
-            ):
+            if allowed_hosts is not None and self.headers.get("Host") not in allowed_hosts:
                 return self.send_error(403)
             path, _, query = self.path.partition("?")
             is_api = path == "/api" or path.startswith("/api/")
@@ -887,23 +927,7 @@ def main():
         def log_message(self, *unused):
             pass
 
-    class LocalServer(ThreadingHTTPServer):
-        # A page load opens dozens of connections at once. The default backlog of 5 lets Windows refuse some of them while a
-        # background route calculation is holding the interpreter, which showed up as a blank page on the first load.
-        request_queue_size = 128
-
-    server = LocalServer(("127.0.0.1", args.port), Web)
-    print(f"WarmLink AI  {url}   /   Ctrl+C to stop", flush=True)
-    if demo_on:
-        print(demo_mod.BANNER, flush=True)
-        print(f"  Simulated data lives in {stores.env.root} (the live databases are not opened).", flush=True)
-    print(f"  Map background: {'OpenStreetMap tiles, requested by your browser' if args.map_tiles == 'osm' else 'none (no external requests)'}", flush=True)
-    if args.open:
-        webbrowser.open(url)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        server.server_close()
+    return types.SimpleNamespace(Web=Web, url=url, demo_on=demo_on, stores=stores, store=store, auth=auth, demand=demand, automation=automation, routes=routes)
 
 
 if __name__ == "__main__":

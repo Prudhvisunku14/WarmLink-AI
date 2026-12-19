@@ -1,3 +1,5 @@
+import { apiUrl } from "./runtime-config.js";
+
 // Session state for the browser. The session itself is an HttpOnly cookie that
 // this code can neither read nor store; what lives here is only the account the
 // server returned and the CSRF token the server issued for this session (kept in
@@ -18,7 +20,7 @@ async function call(path, body) {
   }
   let res;
   try {
-    res = await fetch(path, opts);
+    res = await fetch(apiUrl(path), opts);
   } catch {
     return { status: 0, data: { error: "Cannot reach the WarmLink server." } };
   }

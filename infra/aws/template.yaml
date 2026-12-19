@@ -1,0 +1,1612 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  WarmLink AI (Blanket Run) cloud stack, Phase 5C. NOT DEPLOYED. Nothing in this file has been created in any AWS account.
+  Written for the project owner and for whoever approves Phase 5D. See docs/aws-architecture.md and docs/aws-deployment-plan.md.
+  The long forms (Ref:, Fn::Sub:, Fn::GetAtt:) are used instead of the short !Ref tags so the file can be read by tools/simple_yaml.py in the structural tests.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: AWS environment. The local application (SQLite) is a third environment that needs no stack.
+  ProjectName:
+    Type: String
+    Default: warmlink
+    AllowedPattern: "^[a-z][a-z0-9-]{2,20}$"
+  CostCenter:
+    Type: String
+    Default: hackathon
+    AllowedPattern: "^[A-Za-z0-9 _.-]{1,40}$"
+  PublicOrigin:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(https://[A-Za-z0-9.-]+)?$"
+    Description: >-
+      The https origin browsers use (the CloudFront domain, or your own domain). Empty on the first deploy: every state-changing request is then refused (fail closed).
+      Set it on the second deploy once the CloudFront domain is known.
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+    AllowedValues: [7, 14, 30, 60, 90, 180]
+  SchedulesEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Switch on the scheduled tasks (event relay, reconciliation, health metrics, maintenance, dispatch recommendations).
+  CloudFrontPriceClass:
+    Type: String
+    Default: PriceClass_200
+    AllowedValues: [PriceClass_100, PriceClass_200, PriceClass_All]
+  WebAclArn:
+    Type: String
+    Default: ""
+    Description: Optional AWS WAF web ACL (a fixed monthly cost). Empty means no WAF.
+  BedrockModelId:
+    Type: String
+    Default: ""
+    Description: Empty keeps Amazon Bedrock OFF. A model id switches on advisory summaries and grants invoke on that one model only.
+  LocationEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Allow Amazon Location Service route calculation (paid per request). Off keeps the offline estimate.
+  AlarmEmail:
+    Type: String
+    Default: ""
+    Description: Optional address for alarm notifications. Empty creates the topic without a subscriber.
+  ApiThrottleRate:
+    Type: Number
+    Default: 20
+  ApiThrottleBurst:
+    Type: Number
+    Default: 40
+
+Conditions:
+  IsProd:
+    Fn::Equals: [{Ref: Environment}, prod]
+  HasWaf:
+    Fn::Not: [{Fn::Equals: [{Ref: WebAclArn}, ""]}]
+  HasBedrock:
+    Fn::Not: [{Fn::Equals: [{Ref: BedrockModelId}, ""]}]
+  HasLocation:
+    Fn::Equals: [{Ref: LocationEnabled}, "true"]
+  HasAlarmEmail:
+    Fn::Not: [{Fn::Equals: [{Ref: AlarmEmail}, ""]}]
+  SchedulesOn:
+    Fn::Equals: [{Ref: SchedulesEnabled}, "true"]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 1024
+    Tracing: Disabled
+    Environment:
+      Variables:
+        WARMLINK_ENV:
+          Ref: Environment
+        WARMLINK_BACKEND: dynamodb
+        WARMLINK_AUTH_PROVIDER: cognito
+        WARMLINK_AWS_ENABLE: "yes"
+        WARMLINK_AWS_REGION:
+          Ref: AWS::Region
+        WARMLINK_TABLE_PREFIX:
+          Fn::Sub: "${ProjectName}-${Environment}"
+        WARMLINK_COGNITO_POOL_ID:
+          Ref: UserPool
+        WARMLINK_COGNITO_CLIENT_ID:
+          Ref: UserPoolClient
+        WARMLINK_EVENT_BUS:
+          Ref: EventBus
+        WARMLINK_QUEUE_URL:
+          Ref: EventQueue
+        WARMLINK_DLQ_URL:
+          Ref: EventDlq
+        WARMLINK_ALLOWED_ORIGINS:
+          Ref: PublicOrigin
+        WARMLINK_PUBLIC_URL:
+          Ref: PublicOrigin
+        WARMLINK_CSRF_SECRET_ARN:
+          Ref: CsrfSecret
+        WARMLINK_ORIGIN_SECRET_ARN:
+          Ref: OriginVerifySecret
+        WARMLINK_APPROVALS_SECRET_ARN:
+          Ref: ApprovalsSecret
+        WARMLINK_TRUSTED_PROXY_HOPS: "1"
+        WARMLINK_NOTIFY_PROVIDER: in_app
+        WARMLINK_ROUTING: estimate
+        WARMLINK_LOG_LEVEL: INFO
+        WARMLINK_BEDROCK_MODEL_ID:
+          Ref: BedrockModelId
+        WARMLINK_BEDROCK_ALLOW_INVOKE:
+          Fn::If: [HasBedrock, "yes", "no"]
+        WARMLINK_LOCATION_ALLOW:
+          Fn::If: [HasLocation, "yes", "no"]
+
+Resources:
+  # ------------------------------------------------------------------------------------------------------------------------------ data
+  DataTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName:
+        Fn::Sub: "${ProjectName}-${Environment}-data"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: gsi1pk
+          AttributeType: S
+        - AttributeName: gsi1sk
+          AttributeType: S
+        - AttributeName: gsi2pk
+          AttributeType: S
+        - AttributeName: gsi2sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: gsi1
+          KeySchema:
+            - AttributeName: gsi1pk
+              KeyType: HASH
+            - AttributeName: gsi1sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: gsi2
+          KeySchema:
+            - AttributeName: gsi2pk
+              KeyType: HASH
+            - AttributeName: gsi2sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      DeletionProtectionEnabled:
+        Fn::If: [IsProd, true, false]
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+
+  # ------------------------------------------------------------------------------------------------------------------------------ identity
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName:
+        Fn::Sub: "${ProjectName}-${Environment}-users"
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      MfaConfiguration: "OFF"
+      DeletionProtection:
+        Fn::If: [IsProd, ACTIVE, INACTIVE]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          TemporaryPasswordValidityDays: 1
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      UserPoolTags:
+        Project:
+          Ref: ProjectName
+        Environment:
+          Ref: Environment
+        CostCenter:
+          Ref: CostCenter
+        ManagedBy: cloudformation
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId:
+        Ref: UserPool
+      ClientName:
+        Fn::Sub: "${ProjectName}-${Environment}-server"
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_ADMIN_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+  OfficerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId:
+        Ref: UserPool
+      GroupName: duty-officers
+      Description: Duty Officers. Membership is managed by the application only.
+  SupplierGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId:
+        Ref: UserPool
+      GroupName: suppliers
+      Description: Suppliers. Membership is managed by the application only.
+  VolunteerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId:
+        Ref: UserPool
+      GroupName: volunteers
+      Description: Volunteers. Membership is managed by the application only.
+
+  CsrfSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Key for the per-session CSRF token. Generated here; never printed or logged.
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  OriginVerifySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Shared value CloudFront sends as x-origin-verify so the API accepts only CloudFront.
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  ApprovalsSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Key used to derive approval-record codes and tokens.
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+
+  # ------------------------------------------------------------------------------------------------------------------------------ messaging
+  EventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name:
+        Fn::Sub: "${ProjectName}-${Environment}-events"
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  EventDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: "${ProjectName}-${Environment}-events-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  EventQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: "${ProjectName}-${Environment}-events"
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn:
+          Fn::GetAtt: [EventDlq, Arn]
+        maxReceiveCount: 5
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  RuleDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: "${ProjectName}-${Environment}-rule-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  JobDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: "${ProjectName}-${Environment}-jobs-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  JobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: "${ProjectName}-${Environment}-jobs"
+      VisibilityTimeout: 5400
+      MessageRetentionPeriod: 86400
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn:
+          Fn::GetAtt: [JobDlq, Arn]
+        maxReceiveCount: 3
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  AppEventsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Every WarmLink event goes to the consumer queue. Delivery failures go to a dead-letter queue.
+      EventBusName:
+        Ref: EventBus
+      State: ENABLED
+      EventPattern:
+        source: [warmlink.app]
+      Targets:
+        - Id: consumer-queue
+          Arn:
+            Fn::GetAtt: [EventQueue, Arn]
+          RetryPolicy:
+            MaximumRetryAttempts: 8
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn:
+              Fn::GetAtt: [RuleDlq, Arn]
+  EventQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - Ref: EventQueue
+        - Ref: RuleDlq
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowOnlyThisRuleToSend
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource:
+              - Fn::GetAtt: [EventQueue, Arn]
+              - Fn::GetAtt: [RuleDlq, Arn]
+            Condition:
+              ArnEquals:
+                aws:SourceArn:
+                  Fn::GetAtt: [AppEventsRule, Arn]
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: sqs:*
+            Resource:
+              - Fn::GetAtt: [EventQueue, Arn]
+              - Fn::GetAtt: [RuleDlq, Arn]
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName:
+        Fn::Sub: "${ProjectName}-${Environment}-alarms"
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  AlarmSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      TopicArn:
+        Ref: AlarmTopic
+      Protocol: email
+      Endpoint:
+        Ref: AlarmEmail
+
+  # ------------------------------------------------------------------------------------------------------------------------------ logs
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: "/aws/lambda/${ProjectName}-${Environment}-api"
+      RetentionInDays:
+        Ref: LogRetentionDays
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  EventsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: "/aws/lambda/${ProjectName}-${Environment}-events"
+      RetentionInDays:
+        Ref: LogRetentionDays
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  ScheduleLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: "/aws/lambda/${ProjectName}-${Environment}-schedule"
+      RetentionInDays:
+        Ref: LogRetentionDays
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  WorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: "/aws/lambda/${ProjectName}-${Environment}-worker"
+      RetentionInDays:
+        Ref: LogRetentionDays
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: "/aws/apigateway/${ProjectName}-${Environment}-access"
+      RetentionInDays:
+        Ref: LogRetentionDays
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+
+  # ------------------------------------------------------------------------------------------------------------------------------ IAM (one role per function, named actions, named resources, no wildcards)
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: api
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  Fn::Sub: "${ApiLogGroup.Arn}:*"
+              - Sid: TableReadWrite
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:ConditionCheckItem]
+                Resource:
+                  - Fn::GetAtt: [DataTable, Arn]
+                  - Fn::Sub: "${DataTable.Arn}/index/*"
+              - Sid: AuditEntriesAreAppendOnly
+                Effect: Deny
+                Action: [dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Resource:
+                  Fn::GetAtt: [DataTable, Arn]
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ["AUDIT#*"]
+              - Sid: CognitoAdmin
+                Effect: Allow
+                Action: [cognito-idp:AdminInitiateAuth, cognito-idp:AdminCreateUser, cognito-idp:AdminSetUserPassword, cognito-idp:AdminAddUserToGroup, cognito-idp:AdminRemoveUserFromGroup, cognito-idp:AdminEnableUser, cognito-idp:AdminDisableUser, cognito-idp:AdminUserGlobalSignOut, cognito-idp:AdminDeleteUser]
+                Resource:
+                  Fn::GetAtt: [UserPool, Arn]
+              - Sid: Secrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Ref: CsrfSecret
+                  - Ref: OriginVerifySecret
+                  - Ref: ApprovalsSecret
+              - Fn::If:
+                  - HasBedrock
+                  - Sid: BedrockOneModel
+                    Effect: Allow
+                    Action: bedrock:InvokeModel
+                    Resource:
+                      Fn::Sub: "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}"
+                  - Ref: AWS::NoValue
+              - Fn::If:
+                  - HasLocation
+                  - Sid: LocationRoutes
+                    Effect: Allow
+                    Action: geo-routes:CalculateRoutes
+                    Resource:
+                      Fn::Sub: "arn:${AWS::Partition}:geo-routes:${AWS::Region}::provider/default"
+                  - Ref: AWS::NoValue
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  EventsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: events
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  Fn::Sub: "${EventsLogGroup.Arn}:*"
+              - Sid: Queue
+                Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility]
+                Resource:
+                  Fn::GetAtt: [EventQueue, Arn]
+              - Sid: TableReadWrite
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:ConditionCheckItem]
+                Resource:
+                  - Fn::GetAtt: [DataTable, Arn]
+                  - Fn::Sub: "${DataTable.Arn}/index/*"
+              - Sid: AuditEntriesAreAppendOnly
+                Effect: Deny
+                Action: [dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Resource:
+                  Fn::GetAtt: [DataTable, Arn]
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ["AUDIT#*"]
+              - Sid: Secrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Ref: CsrfSecret
+                  - Ref: ApprovalsSecret
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: schedule
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  Fn::Sub: "${ScheduleLogGroup.Arn}:*"
+              - Sid: PublishEvents
+                Effect: Allow
+                Action: events:PutEvents
+                Resource:
+                  Fn::GetAtt: [EventBus, Arn]
+              - Sid: TableReadWrite
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:ConditionCheckItem]
+                Resource:
+                  - Fn::GetAtt: [DataTable, Arn]
+                  - Fn::Sub: "${DataTable.Arn}/index/*"
+              - Sid: AuditEntriesAreAppendOnly
+                Effect: Deny
+                Action: [dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Resource:
+                  Fn::GetAtt: [DataTable, Arn]
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ["AUDIT#*"]
+              - Sid: CognitoSync
+                Effect: Allow
+                Action: [cognito-idp:AdminDisableUser, cognito-idp:AdminEnableUser, cognito-idp:AdminAddUserToGroup, cognito-idp:AdminRemoveUserFromGroup, cognito-idp:AdminUserGlobalSignOut]
+                Resource:
+                  Fn::GetAtt: [UserPool, Arn]
+              - Sid: Secrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Ref: CsrfSecret
+                  - Ref: ApprovalsSecret
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: worker
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource:
+                  Fn::Sub: "${WorkerLogGroup.Arn}:*"
+              - Sid: Queue
+                Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility]
+                Resource:
+                  Fn::GetAtt: [JobQueue, Arn]
+              - Sid: TableReadWrite
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:ConditionCheckItem]
+                Resource:
+                  - Fn::GetAtt: [DataTable, Arn]
+                  - Fn::Sub: "${DataTable.Arn}/index/*"
+              - Sid: AuditEntriesAreAppendOnly
+                Effect: Deny
+                Action: [dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Resource:
+                  Fn::GetAtt: [DataTable, Arn]
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ["AUDIT#*"]
+              - Sid: Secrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Ref: CsrfSecret
+                  - Ref: ApprovalsSecret
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+
+  # ------------------------------------------------------------------------------------------------------------------------------ compute
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ApiLogGroup
+    Properties:
+      FunctionName:
+        Fn::Sub: "${ProjectName}-${Environment}-api"
+      Description: The application's request handler behind API Gateway. Business rules are the application's own modules; this only adapts the request.
+      CodeUri: ../../build/lambda/
+      Handler: aws.lambda_handler.api_handler
+      Timeout: 28
+      Role:
+        Fn::GetAtt: [ApiRole, Arn]
+      Events:
+        ApiRoot:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: HttpApi
+            Path: /api
+            Method: ANY
+            TimeoutInMillis: 29000
+            PayloadFormatVersion: "2.0"
+        ApiProxy:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: HttpApi
+            Path: /api/{proxy+}
+            Method: ANY
+            TimeoutInMillis: 29000
+            PayloadFormatVersion: "2.0"
+      Tags:
+        Project:
+          Ref: ProjectName
+        Environment:
+          Ref: Environment
+        CostCenter:
+          Ref: CostCenter
+        ManagedBy: cloudformation
+  EventsFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: EventsLogGroup
+    Properties:
+      FunctionName:
+        Fn::Sub: "${ProjectName}-${Environment}-events"
+      Description: Idempotent event consumers. They recommend and notify; they never write the board.
+      CodeUri: ../../build/lambda/
+      Handler: aws.lambda_handler.events_handler
+      Timeout: 30
+      Role:
+        Fn::GetAtt: [EventsRole, Arn]
+      Events:
+        Queue:
+          Type: SQS
+          Properties:
+            Queue:
+              Fn::GetAtt: [EventQueue, Arn]
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            FunctionResponseTypes: [ReportBatchItemFailures]
+      Tags:
+        Project:
+          Ref: ProjectName
+        Environment:
+          Ref: Environment
+        CostCenter:
+          Ref: CostCenter
+        ManagedBy: cloudformation
+  ScheduleFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ScheduleLogGroup
+    Properties:
+      FunctionName:
+        Fn::Sub: "${ProjectName}-${Environment}-schedule"
+      Description: Scheduled tasks. Each is safe to run twice and concurrently.
+      CodeUri: ../../build/lambda/
+      Handler: aws.lambda_handler.scheduled_handler
+      Timeout: 120
+      Role:
+        Fn::GetAtt: [ScheduleRole, Arn]
+      Tags:
+        Project:
+          Ref: ProjectName
+        Environment:
+          Ref: Environment
+        CostCenter:
+          Ref: CostCenter
+        ManagedBy: cloudformation
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: WorkerLogGroup
+    Properties:
+      FunctionName:
+        Fn::Sub: "${ProjectName}-${Environment}-worker"
+      Description: Heavy optimisation jobs. Declared and DISABLED: the source mapping is off until Phase 5D decides it is needed.
+      CodeUri: ../../build/lambda/
+      Handler: aws.lambda_handler.worker_handler
+      Timeout: 900
+      MemorySize: 2048
+      Role:
+        Fn::GetAtt: [WorkerRole, Arn]
+      Events:
+        Jobs:
+          Type: SQS
+          Properties:
+            Queue:
+              Fn::GetAtt: [JobQueue, Arn]
+            BatchSize: 1
+            Enabled: false
+            FunctionResponseTypes: [ReportBatchItemFailures]
+      Tags:
+        Project:
+          Ref: ProjectName
+        Environment:
+          Ref: Environment
+        CostCenter:
+          Ref: CostCenter
+        ManagedBy: cloudformation
+
+  ReconcileRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Turn new board log entries into events and publish pending events.
+      ScheduleExpression: rate(5 minutes)
+      State:
+        Fn::If: [SchedulesOn, ENABLED, DISABLED]
+      Targets:
+        - Id: reconcile
+          Arn:
+            Fn::GetAtt: [ScheduleFunction, Arn]
+          Input: '{"task": "reconcile"}'
+  HealthRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Publish the failure and backlog gauges the alarms watch.
+      ScheduleExpression: rate(5 minutes)
+      State:
+        Fn::If: [SchedulesOn, ENABLED, DISABLED]
+      Targets:
+        - Id: health
+          Arn:
+            Fn::GetAtt: [ScheduleFunction, Arn]
+          Input: '{"task": "health"}'
+  MaintenanceRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Retention, expiry of unverified requests, board garbage collection, Cognito reconciliation.
+      ScheduleExpression: rate(1 hour)
+      State:
+        Fn::If: [SchedulesOn, ENABLED, DISABLED]
+      Targets:
+        - Id: maintenance
+          Arn:
+            Fn::GetAtt: [ScheduleFunction, Arn]
+          Input: '{"task": "maintenance"}'
+  DispatchRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Recompute dispatch RECOMMENDATIONS. Nothing is posted.
+      ScheduleExpression: rate(30 minutes)
+      State:
+        Fn::If: [SchedulesOn, ENABLED, DISABLED]
+      Targets:
+        - Id: dispatch
+          Arn:
+            Fn::GetAtt: [ScheduleFunction, Arn]
+          Input: '{"task": "dispatch"}'
+  ReconcilePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName:
+        Ref: ScheduleFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn:
+        Fn::GetAtt: [ReconcileRule, Arn]
+  HealthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName:
+        Ref: ScheduleFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn:
+        Fn::GetAtt: [HealthRule, Arn]
+  MaintenancePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName:
+        Ref: ScheduleFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn:
+        Fn::GetAtt: [MaintenanceRule, Arn]
+  DispatchPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName:
+        Ref: ScheduleFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn:
+        Fn::GetAtt: [DispatchRule, Arn]
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      Description: Only CloudFront is meant to call this (x-origin-verify). Authentication and roles are enforced inside the application.
+      DefaultRouteSettings:
+        ThrottlingBurstLimit:
+          Ref: ApiThrottleBurst
+        ThrottlingRateLimit:
+          Ref: ApiThrottleRate
+      AccessLogSettings:
+        DestinationArn:
+          Fn::GetAtt: [ApiAccessLogGroup, Arn]
+        Format: '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength","integrationLatency":"$context.integrationLatency","integrationError":"$context.integrationErrorMessage"}'
+      Tags:
+        Project:
+          Ref: ProjectName
+        Environment:
+          Ref: Environment
+        CostCenter:
+          Ref: CostCenter
+        ManagedBy: cloudformation
+
+  # ------------------------------------------------------------------------------------------------------------------------------ front end
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 2
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        Ref: FrontendBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowCloudFrontReadOnly
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource:
+              Fn::Sub: "${FrontendBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn:
+                  Fn::Sub: "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - Fn::GetAtt: [FrontendBucket, Arn]
+              - Fn::Sub: "${FrontendBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+  OriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name:
+          Fn::Sub: "${ProjectName}-${Environment}-oac"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  StaticCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name:
+          Fn::Sub: "${ProjectName}-${Environment}-static"
+        MinTTL: 0
+        DefaultTTL: 300
+        MaxTTL: 3600
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          HeadersConfig:
+            HeaderBehavior: none
+          CookiesConfig:
+            CookieBehavior: none
+          QueryStringsConfig:
+            QueryStringBehavior: none
+  ApiCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name:
+          Fn::Sub: "${ProjectName}-${Environment}-api-nocache"
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 0
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: false
+          EnableAcceptEncodingBrotli: false
+          HeadersConfig:
+            HeaderBehavior: none
+          CookiesConfig:
+            CookieBehavior: none
+          QueryStringsConfig:
+            QueryStringBehavior: none
+  ApiOriginRequestPolicy:
+    Type: AWS::CloudFront::OriginRequestPolicy
+    Properties:
+      OriginRequestPolicyConfig:
+        Name:
+          Fn::Sub: "${ProjectName}-${Environment}-api-origin"
+        HeadersConfig:
+          HeaderBehavior: whitelist
+          Headers: [Origin, Content-Type, X-CSRF-Token, X-Correlation-Id]
+        CookiesConfig:
+          CookieBehavior: all
+        QueryStringsConfig:
+          QueryStringBehavior: all
+  SecurityHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name:
+          Fn::Sub: "${ProjectName}-${Environment}-security-headers"
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: no-referrer
+            Override: true
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Override: true
+        CustomHeadersConfig:
+          Items:
+            - Header: Permissions-Policy
+              Value: "geolocation=(self), camera=(), microphone=()"
+              Override: true
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    DependsOn: OriginVerifySecret
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment:
+          Fn::Sub: "${ProjectName} ${Environment}: static front end from S3, /api/* to API Gateway"
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass:
+          Ref: CloudFrontPriceClass
+        WebACLId:
+          Fn::If: [HasWaf, {Ref: WebAclArn}, {Ref: "AWS::NoValue"}]
+        Origins:
+          - Id: frontend
+            DomainName:
+              Fn::GetAtt: [FrontendBucket, RegionalDomainName]
+            OriginAccessControlId:
+              Fn::GetAtt: [OriginAccessControl, Id]
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+          - Id: api
+            DomainName:
+              Fn::Sub: "${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 30
+              OriginKeepaliveTimeout: 5
+            OriginCustomHeaders:
+              - HeaderName: x-origin-verify
+                HeaderValue:
+                  Fn::Sub: "{{resolve:secretsmanager:${OriginVerifySecret}:SecretString}}"
+        DefaultCacheBehavior:
+          TargetOriginId: frontend
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId:
+            Ref: StaticCachePolicy
+          ResponseHeadersPolicyId:
+            Ref: SecurityHeaders
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId:
+              Ref: ApiCachePolicy
+            OriginRequestPolicyId:
+              Ref: ApiOriginRequestPolicy
+            ResponseHeadersPolicyId:
+              Ref: SecurityHeaders
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+      Tags:
+        - Key: Project
+          Value:
+            Ref: ProjectName
+        - Key: Environment
+          Value:
+            Ref: Environment
+        - Key: CostCenter
+          Value:
+            Ref: CostCenter
+        - Key: ManagedBy
+          Value: cloudformation
+
+  # ------------------------------------------------------------------------------------------------------------------------------ alarms and dashboard
+  ApiServerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: API Gateway returned server errors (5xx).
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value:
+            Ref: HttpApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  ApiLatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: p95 API latency above 5 seconds.
+      Namespace: AWS/ApiGateway
+      MetricName: Latency
+      Dimensions:
+        - Name: ApiId
+          Value:
+            Ref: HttpApi
+      ExtendedStatistic: p95
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 5000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  ApiFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The API function raised errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value:
+            Ref: ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  ApiFunctionThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The API function was throttled.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value:
+            Ref: ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  EventsFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The event consumer function raised errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value:
+            Ref: EventsFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  EventDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Events could not be processed and are waiting in the dead-letter queue. Nothing is lost; look at them and redrive.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value:
+            Fn::GetAtt: [EventDlq, QueueName]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  RuleDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: EventBridge could not deliver events to the consumer queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value:
+            Fn::GetAtt: [RuleDlq, QueueName]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  JobDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A queued optimisation job failed repeatedly.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value:
+            Fn::GetAtt: [JobDlq, QueueName]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  TableThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: DynamoDB throttled reads or writes.
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      Metrics:
+        - Id: total
+          Expression: reads + writes
+          Label: throttle events
+          ReturnData: true
+        - Id: reads
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: ReadThrottleEvents
+              Dimensions:
+                - Name: TableName
+                  Value:
+                    Ref: DataTable
+            Period: 300
+            Stat: Sum
+        - Id: writes
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: WriteThrottleEvents
+              Dimensions:
+                - Name: TableName
+                  Value:
+                    Ref: DataTable
+            Period: 300
+            Stat: Sum
+      AlarmActions:
+        - Ref: AlarmTopic
+  AuthFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Many failed sign-in or sign-up attempts in five minutes (possible guessing).
+      Namespace: WarmLink
+      MetricName: AuthFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 30
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  ApprovalFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The approval engine recorded an internal error (a record was left for an officer, nothing was approved).
+      Namespace: WarmLink
+      MetricName: ApprovalFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  DispatchFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A dispatch recommendation run failed.
+      Namespace: WarmLink
+      MetricName: DispatchFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  OutboxBacklogAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Events are waiting to be published for more than ten minutes.
+      Namespace: WarmLink
+      MetricName: OutboxPending
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 20
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName:
+        Fn::Sub: "${ProjectName}-${Environment}"
+      DashboardBody:
+        Fn::Sub: |
+          {"widgets":[
+          {"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{"title":"API requests and errors","region":"${AWS::Region}","stat":"Sum","period":300,"metrics":[["AWS/ApiGateway","Count","ApiId","${HttpApi}"],[".","4xx",".","."],[".","5xx",".","."]]}},
+          {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{"title":"API latency","region":"${AWS::Region}","period":300,"metrics":[["AWS/ApiGateway","Latency","ApiId","${HttpApi}",{"stat":"p50"}],["...",{"stat":"p95"}]]}},
+          {"type":"metric","x":0,"y":6,"width":12,"height":6,"properties":{"title":"Lambda errors and duration (API)","region":"${AWS::Region}","period":300,"metrics":[["AWS/Lambda","Errors","FunctionName","${ApiFunction}",{"stat":"Sum"}],[".","Throttles",".",".",{"stat":"Sum"}],[".","Duration",".",".",{"stat":"p95","yAxis":"right"}]]}},
+          {"type":"metric","x":12,"y":6,"width":12,"height":6,"properties":{"title":"Dead-letter queues (should be 0)","region":"${AWS::Region}","stat":"Maximum","period":300,"metrics":[["AWS/SQS","ApproximateNumberOfMessagesVisible","QueueName","${EventDlq.QueueName}"],["...","${RuleDlq.QueueName}"],["...","${JobDlq.QueueName}"]]}},
+          {"type":"metric","x":0,"y":12,"width":12,"height":6,"properties":{"title":"DynamoDB throttling","region":"${AWS::Region}","stat":"Sum","period":300,"metrics":[["AWS/DynamoDB","ReadThrottleEvents","TableName","${DataTable}"],[".","WriteThrottleEvents",".","."]]}},
+          {"type":"metric","x":12,"y":12,"width":12,"height":6,"properties":{"title":"Sign-in failures, approval and dispatch failures, event backlog","region":"${AWS::Region}","stat":"Sum","period":300,"metrics":[["WarmLink","AuthFailures"],[".","ApprovalFailures"],[".","DispatchFailures"],[".","EventsFailed"],[".","OutboxPending",{"stat":"Maximum"}]]}}
+          ]}
+
+Outputs:
+  SiteUrl:
+    Description: Where the front end is served (the CloudFront domain). Use it as PublicOrigin on the second deploy.
+    Value:
+      Fn::Sub: "https://${Distribution.DomainName}"
+  FrontendBucketName:
+    Description: Upload the contents of web/ here (aws s3 sync). Not public.
+    Value:
+      Ref: FrontendBucket
+  UserPoolId:
+    Value:
+      Ref: UserPool
+  UserPoolClientId:
+    Value:
+      Ref: UserPoolClient
+  TableName:
+    Value:
+      Ref: DataTable
+  EventBusName:
+    Value:
+      Ref: EventBus
+  EventDlqUrl:
+    Value:
+      Ref: EventDlq
+  DashboardName:
+    Value:
+      Fn::Sub: "${ProjectName}-${Environment}"

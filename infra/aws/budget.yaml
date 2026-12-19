@@ -1,0 +1,63 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  WarmLink AI monthly cost budget. A TEMPLATE ONLY: it has not been created and creating it needs the project owner's approval.
+  A budget sends notifications; it does not stop spending. See docs/aws-cost-estimate.md.
+
+Parameters:
+  MonthlyLimitUsd:
+    Type: Number
+    Default: 25
+    MinValue: 1
+    Description: Monthly limit in US dollars for everything tagged Project=warmlink.
+  NotifyEmail:
+    Type: String
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    Description: Where the budget notifications go. Required, so no budget is ever created that tells nobody.
+  ProjectTag:
+    Type: String
+    Default: warmlink
+
+Resources:
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName:
+          Fn::Sub: "${ProjectTag}-monthly"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount:
+            Ref: MonthlyLimitUsd
+          Unit: USD
+        CostFilters:
+          TagKeyValue:
+            - Fn::Join: ["$", ["user:Project", {Ref: ProjectTag}]]
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 50
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: NotifyEmail
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: NotifyEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: NotifyEmail

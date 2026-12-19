@@ -69,3 +69,6 @@ data/
 *.osrm*
 *.graph
 osrm-data/
+
+# --- Lambda package built by tools/build_lambda_package.py (never committed) ---
+build/
