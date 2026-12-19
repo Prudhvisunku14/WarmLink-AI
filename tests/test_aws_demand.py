@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
@@ -24,7 +25,9 @@ from feeds import IST  # noqa: E402
 from tests.test_aws_approvals import race  # noqa: E402
 from tests.test_phase55b import report_body, request_body  # noqa: E402
 
-START = datetime.now(IST).replace(microsecond=0)     # the fixtures' own times (tests.test_phase55b) are relative to the real clock
+# One controlled clock for the whole module. It is a constant: nothing here depends on when the module was imported, on the wall clock at the
+# time a test runs, on test order or on how long the suite takes (the project's frozen demonstration clock is the same instant).
+START = datetime(2026, 12, 18, 10, 0, tzinfo=IST)
 
 
 class Clock:
@@ -38,13 +41,20 @@ class Clock:
         self.now += timedelta(**kw)
 
 
+def at(days=0, **kw):
+    """A fixture time as the public forms send it, counted from the controlled clock (the shared helpers in tests.test_phase55b count from the wall clock)."""
+    return (START.replace(tzinfo=None) + timedelta(days=days, **kw)).strftime("%Y-%m-%dT%H:%M")
+
+
 def clean_request(**kw):
+    kw.setdefault("needed_by", at(1))
     body = request_body(**kw)
     clean, contact = dm.validate_request(body, {"128": {"name": "FIX Shelter", "code": "128"}}, START, None)
     return body, clean, contact
 
 
 def clean_report(**kw):
+    kw.setdefault("observed_at", at(0))
     body = report_body(**kw)
     clean, contact = dm.validate_report(body, START)
     return body, clean, contact
@@ -340,6 +350,60 @@ class Hints(Pair):
         self.assertNotEqual(self.ddb.track_token("sub-1"), other.track_token("sub-1"))
         generated = DynamoDemandStore(MemoryTable(), clock=self.clock)
         self.assertEqual(generated.track_token("a"), DynamoDemandStore(generated.table, clock=self.clock).track_token("a"), "a second instance reads the stored key")
+
+
+class ClockIndependence(Pair):
+    """Regression: three tests failed once, in a suite run that took 23 minutes, because this module froze "now" at import while the shared fixture
+    (`tests.test_phase55b.stamp`) built report times from the wall clock when each test ran. The application allows a report time at most five minutes
+    ahead of its clock, so a late test was refused. Nothing here may depend on how much time passed between import and execution; these tests make the
+    wall clock the shared fixture reads jump by minutes, hours and days to prove it."""
+
+    @staticmethod
+    def wall_clock_ahead_by(offset):
+        class Skewed(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + offset
+        return mock.patch("tests.test_phase55b.datetime", Skewed)
+
+    def test_the_skew_is_real_the_shared_fixture_follows_the_wall_clock(self):
+        """Control: without the module's own times the fixture would drift, so the next test proves something."""
+        with self.wall_clock_ahead_by(timedelta(0)):
+            now = report_body()["observed_at"]
+        with self.wall_clock_ahead_by(timedelta(minutes=30)):
+            later = report_body()["observed_at"]
+        self.assertNotEqual(now, later)
+
+    def test_fixture_times_come_from_the_controlled_clock_not_the_wall_clock(self):
+        expected_report, expected_needed = at(0), at(1)
+        for offset in (timedelta(minutes=30), timedelta(hours=6), timedelta(days=3), -timedelta(days=3)):
+            with self.subTest(wall_clock_ahead_by=str(offset)), self.wall_clock_ahead_by(offset):
+                body, clean, _ = clean_report()
+                self.assertEqual((body["observed_at"], clean["observed_at"]), (expected_report, dm.iso(START)))
+                body, clean, _ = clean_request()
+                self.assertEqual((body["needed_by"], clean["needed_by"]), (expected_needed, dm.iso(START + timedelta(days=1))))
+
+    def test_a_report_is_stored_in_both_stores_whatever_the_wall_clock_says(self):
+        with self.wall_clock_ahead_by(timedelta(hours=2)):
+            body, clean, contact = clean_report()
+        for s in (self.sql, self.ddb):
+            ref, created = s.create_report(clean, contact, body["submission_id"])
+            self.assertTrue(created)
+        self.assertEqual(len(self.sql.reports()), len(self.ddb.reports()))
+        self.assertEqual(len(self.ddb.reports()), 1)
+
+    def test_the_five_minute_future_rule_is_unchanged(self):
+        """Production validation is not weakened: exactly five minutes ahead is accepted, six is refused."""
+        ok = report_body(observed_at=at(0, minutes=5))
+        self.assertEqual(dm.validate_report(ok, START)[0]["observed_at"], dm.iso(START + timedelta(minutes=5)))
+        with self.assertRaises(dm.Invalid) as ctx:
+            dm.validate_report(report_body(observed_at=at(0, minutes=6)), START)
+        self.assertIn("observed_at", ctx.exception.fields)
+
+    def test_a_report_older_than_seven_days_is_still_refused(self):
+        with self.assertRaises(dm.Invalid) as ctx:
+            dm.validate_report(report_body(observed_at=at(-8)), START)
+        self.assertIn("observed_at", ctx.exception.fields)
 
 
 if __name__ == "__main__":

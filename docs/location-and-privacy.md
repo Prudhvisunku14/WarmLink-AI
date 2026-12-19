@@ -2,15 +2,43 @@
 
 ## Demand Map (`#demandmap`)
 
-* **Verified coordinates only.** The DUSIB report carries no coordinates, so a fresh install has none and the map says so: "Location not verified", a legend, and the searchable shelter list as the fallback. WarmLink never geocodes a name, never guesses and never places a marker at a default point.
+* **The Demand Map plots officer-verified coordinates only.** The DUSIB report carries no coordinates, so a fresh install has none and this map says so: "Location not verified", a legend, and the searchable shelter list as the fallback. The Demand Map never plots a guess and never places a marker at a default point. Other maps (the operations map and the route maps) can also draw positions of weaker quality, but each is labelled with its state (see the table below).
 * An officer records a location for a DUSIB shelter or a registered collection point with: latitude and longitude as numbers inside the Delhi region (28.3–29.0 N, 76.7–77.5 E), a source from a fixed list (official publication, field survey, confirmed by the organisation, other documented source), a description of how it was checked, and an attestation. Who and when are stored and shown. A location can be removed.
 * Markers: red urgent verified shortage, orange pending request, green collection point with verified free stock, blue known shelter, purple active delivery. Clusters, kind filters, an info panel, a last-updated time and a list view (also a screen-reader fallback) are provided.
 * **Citizen-report locations are never plotted** and never leave the officer interface. A request whose shelter has no verified coordinates is listed under "cannot be plotted".
-* The map is drawn as a self-contained SVG scaled to the recorded points. No tile server is contacted.
+* The **Demand Map** is a self-contained SVG scaled to the recorded points. It does not use Leaflet, loads no tiles and contacts no outside service, whatever `--map-tiles` is set to.
 
-### Leaflet / OpenStreetMap evaluation
+### Coordinate states (what a position on any map means)
 
-Leaflet with OpenStreetMap tiles is compatible with the project's licence needs and would give a base map, but it was **not adopted** in this phase because (1) the Content Security Policy is `default-src 'self'`, and tile hosts would have to be allowed; (2) every tile request tells a third party which area an officer is looking at, which for shelter and request locations is sensitive; (3) OSM's tile usage policy discourages heavy or production use of the free servers and requires visible attribution; (4) vendoring Leaflet needs a package download this phase avoided. If a base map is wanted later: vendor Leaflet locally, use a self-hosted or commercial tile source under a written agreement, keep the attribution control visible, and add that origin to `img-src` only.
+A position always carries one of these states, and the screens show it. Only an officer can create `verified`; nothing in the pipeline can. Details: [geocoding-pipeline](geocoding-pipeline.md).
+
+| State | Meaning | Where it can appear |
+|---|---|---|
+| `verified` | A Duty Officer attested the position, with a source, time and method | Every map, including the Demand Map (the only state it plots) |
+| `candidate` | A geocoder returned a match that has not been checked on the ground; an officer must choose between ambiguous matches | Operations and route maps, marked as unverified |
+| `approximate` | Locality level only (the centre of a named locality, possibly 1 to 3 km from the real place) | Operations and route maps in Live Mode, marked as approximate |
+| `simulated` | A Demo Mode point near a locality centre, **not** the real position of the shelter | Demo Mode only, marked as simulated |
+| `reported` | A supplier's or volunteer's own position, given by its owner and not verified | Officer views |
+| `unavailable` | No match; the shelter is listed but not drawn | Lists only |
+
+A route's accuracy is the weaker of its two endpoints.
+
+### Leaflet, map tiles and the no-tile option (current behaviour)
+
+* **Leaflet is vendored and used.** The application ships Leaflet in `web/vendor/leaflet/` (BSD 2-Clause, unmodified; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)) and loads it from its own origin, so installing needs no package download and no CDN is used. The operations map and location picker (`web/map/opsmap.js`) and the route maps (`web/map/routemap.js`) use it; the Demand Map does not. Leaflet's default marker images are never requested; markers are inline SVG.
+* **Tiles are chosen by the server** with `--map-tiles` (see `run.py`), and the browser can use only what the server allows:
+
+  | Setting | What the browser does | Content-Security-Policy `img-src` |
+  |---|---|---|
+  | `osm` (default) | Requests OpenStreetMap tiles for the area on screen from `tile.openstreetmap.org`, with the OpenStreetMap attribution visible. WarmLink does not pre-fetch or cache tiles | `'self' data:` plus that one host |
+  | `none` | Makes **no external map request**. Markers are drawn on a plain background with local locality labels | `'self' data:` only |
+  | `amazon-location` | Not configured: an inert placeholder in `web/map/providers.js`; nothing is requested and it falls back to `none` | not applicable |
+
+  Start the server with, for example, `py -3.12 run.py --demo --map-tiles none` for the no-tile mode.
+* **Why tiles are a privacy question.** Every tile request tells a third party which area someone is looking at, which for shelter and request locations is sensitive; the `none` setting and the tile-free Demand Map exist for that reason. The server prints which background is in use when it starts.
+* **If tiles or the library cannot load** (no internet, a blocked host, or a failed script) every marker is still shown; nothing else in the interface depends on a map background.
+* **`--offline` is a different option.** It makes a Demo Mode start use the recorded DUSIB and weather fixture instead of fetching them. It does not change tiles: with the default `osm` setting and no internet, the background simply does not load. Use `--map-tiles none` for a map that makes no external request.
+* **A limit that remains.** OpenStreetMap's public tile servers are meant for light use under their [tile usage policy](https://operations.osmfoundation.org/policies/tiles/), and a production deployment should use a self-hosted or commercially agreed tile source and add only that origin to `img-src`.
 
 ## Information classes and who can read them
 
