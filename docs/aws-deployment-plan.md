@@ -2,6 +2,8 @@
 
 *Written for: the project owner, who must approve each step, and the engineer who will run it.*
 
+> **Phase 5D.2 note (2026-12-19):** the step-by-step, labelled procedure is now [aws-deployment-runbook.md](aws-deployment-runbook.md) (read-only versus creating commands, a change-set review before anything is created, a CloudFormation service role). Where the two differ, the runbook wins. The budget in this plan was corrected: it now measures gross usage (credits excluded) and no longer filters by tag, because both defects would have silenced its alerts.
+
 **Nothing in this plan has been run.** It is a proposal for Phase 5D. Each stage ends with a stop for the owner's approval. Do not start Stage 1 without an explicit instruction naming the AWS account, the region and the spending ceiling.
 
 ## Prerequisites that need the owner (not obtainable by the code)
@@ -10,7 +12,7 @@
 |---|---|---|
 | An AWS account and an IAM identity for deployment, scoped to this project | Nothing can be created without it | Prefer a short-lived role over long-lived keys. Never put keys in the repository, `.env` files or chat. |
 | Approved region (default `ap-south-1`) and monthly ceiling | Cost control | See [aws-cost-estimate.md](aws-cost-estimate.md). |
-| A budget created first from `infra/aws/budget.yaml` | Early cost warning | Needs an email address for `NotifyEmail`; the `Project` tag must be activated as a cost-allocation tag. |
+| A budget created first from `infra/aws/budget.yaml` | Early cost warning | Needs an email address for `NotifyEmail`. It counts gross usage (credits excluded) and watches the whole account; a `Project` tag filter is optional and works only after the tag is activated as a cost-allocation tag. |
 | AWS SAM CLI and `cfn-lint` | Template validation and deployment | **Installed in an isolated virtual environment during Phase 5D.1** (SAM CLI 1.175.0, cfn-lint 1.58.0); the template passes both. |
 | AWS CLI | Uploading the front end, invalidating CloudFront, creating the first officer | **Not installed.** v2 is an MSI installer that needs administrator rights (your approval); `pip install awscli` (v1) in the same virtual environment needs none. Alternative: do those three steps with a short boto3 script. |
 | A new account may need CloudFront verification | CloudFront refuses new distributions in some new accounts until verified | Can block the first deployment; resolved by AWS Support, not by us. |
@@ -58,7 +60,7 @@ $env:AWS_PROFILE = "<profile>"
 $env:AWS_REGION  = "ap-south-1"
 
 # 1  Budget first. NotifyEmail has no default. (Budgets is a global service; if CloudFormation refuses it in this Region, deploy the same file in us-east-1.)
-sam deploy --template-file infra/aws/budget.yaml --stack-name warmlink-budget --capabilities CAPABILITY_IAM `
+sam deploy --template-file infra/aws/budget.yaml --stack-name warmlink-budget `
    --parameter-overrides NotifyEmail=<owner email> MonthlyLimitUsd=25 ProjectTag=warmlink --resolve-s3 --no-confirm-changeset
 
 # 2  Build the package (this repository's builder), then the SAM build

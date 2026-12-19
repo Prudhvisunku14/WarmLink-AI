@@ -3,9 +3,10 @@
     py -3.12 tools/aws_cost_model.py            print the three workloads
     py -3.12 tools/aws_cost_model.py --json     the same as JSON
 
-Every number below is an ASSUMPTION written down so it can be argued with. The unit prices are approximate list prices for Asia Pacific (Mumbai) as the author
-remembers them; they were NOT fetched from AWS and AWS changes them. Check each against https://aws.amazon.com/pricing/ before relying on a total, and re-run
-this script with the corrected PRICES. The shape of the answer (which lines are fixed, which scale with use) is more reliable than the third digit.
+Every number below is an ASSUMPTION written down so it can be argued with. The unit prices are approximate list prices. Phase 5D.2 (2026-12-19) compared them with AWS's own public pages; see PROVENANCE below for
+what was confirmed, what was only seen at the US East rate (the Mumbai rate was not visible on the page), and what could not be found. AWS changes prices:
+re-check before relying on a total, and re-run this script with the corrected PRICES. The shape of the answer (which lines are fixed, which scale with use) is
+more reliable than the third digit.
 """
 
 import argparse
@@ -22,8 +23,8 @@ PRICES = {
     "ddb_free_storage_gb": 25,
     "cognito_per_mau": 0.015,
     "cognito_free_mau": 10_000,
-    "cloudfront_per_gb": 0.11,
-    "cloudfront_per_10k_https_requests": 0.009,
+    "cloudfront_per_gb": 0.109,
+    "cloudfront_per_10k_https_requests": 0.012,
     "cloudfront_free_gb": 1024,
     "cloudfront_free_million_requests": 10,
     "s3_per_gb_month": 0.025,
@@ -43,6 +44,20 @@ PRICES = {
     "waf_acl": 5.00,
     "waf_rule": 1.00,
     "waf_per_million_requests": 0.60,
+}
+
+# What Phase 5D.2 could confirm from AWS's public pages (no account, no price-list API). "US only" = the page showed the N. Virginia rate, not Mumbai's.
+PROVENANCE = {
+    "confirmed for India/any region": ["CloudFront: 1 TB and 10 M requests free every month; HTTPS requests 0.012 USD per 10,000 and the first 9 TB 0.109 USD/GB (India column)",
+                                       "Cognito: Essentials is the default tier for new pools; 10,000 free MAU a month, 0.015 USD per MAU after",
+                                       "EventBridge custom bus 1.00 USD per million events (the template uses this classic bus; the page also lists a newer per-GB bus: confirm before changing)",
+                                       "API Gateway HTTP API 1.00 USD per million for the first 300 M (read from a worked example)"],
+    "seen at the US East rate only (Mumbai not visible)": ["DynamoDB on-demand writes 0.625 / reads 0.125 per million and storage 0.25 per GB, transactional = 2x units (so the model's 0.71 / 0.14 / 0.285 are an assumed ~14% Mumbai uplift)",
+                                                            "Lambda 0.20 per million requests and 0.0000166667 per GB-second on x86 (Arm is 20% cheaper: 0.0000133334 is the model's figure)",
+                                                            "CloudWatch alarm 0.10, custom metric 0.30 (first 10,000), 3 free dashboards, Logs ingestion about 0.50 per GB and storage 0.03 (the model uses 0.67 / 0.033, deliberately higher)",
+                                                            "Secrets Manager 0.40 per secret per month and 0.05 per 10,000 calls; SQS 1 M requests free (the rate after is not visible)"],
+    "not found, still an assumption": ["Amazon Location CalculateRoutes price per 1,000 requests (the page's price cells did not load); only a trial of 10,000 routes a month for 3 months was visible",
+                                       "dashboard price beyond the 3 free (0.00 for these workloads)", "WAF prices (not fetched)", "Bedrock (off; not priced)"],
 }
 
 STACK = {"secrets": 3, "alarms": 14, "dashboards": 1, "custom_metrics": 13}
@@ -140,7 +155,7 @@ def main():
     print(f"{'  of which fixed regardless of use':50s}" + "".join(f"{out[n]['fixed_part']:28.2f}" for n in names))
     print(f"{'  range: half / assumed / double the volume':50s}" + "".join(f"{'/'.join(f'{x:.0f}' for x in out[n]['range_low_likely_high']):>28s}" for n in names))
     print(f"\nIdle dev stack with schedules on and no users: about {idle['total']:.2f} USD per month (lines: " + ", ".join(f"{k} {v:.2f}" for k, v in idle["lines"].items() if v) + ")")
-    print("\nApproximate list prices from memory, not fetched, not a quote. See docs/aws-cost-estimate.md for what each line assumes.")
+    print("\nApproximate list prices, partly confirmed (see PROVENANCE in this file), not a quote. See docs/aws-cost-estimate.md for what each line assumes.")
 
 
 if __name__ == "__main__":

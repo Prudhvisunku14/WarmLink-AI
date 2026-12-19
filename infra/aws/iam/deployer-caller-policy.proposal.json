@@ -1,0 +1,85 @@
+{
+  "Version": "2012-10-17",
+  "Comment": "PROPOSAL, NOT CREATED. What the PERSON deploying needs (an IAM Identity Center permission set, or an IAM role they assume with MFA). It holds no resource-creating rights of its own: it can start CloudFormation change sets on warmlink-* stacks, hand the service role (cfn-service-role-*.proposal.json) to CloudFormation, upload the front end, read logs and metrics for the smoke tests, and run the first-officer tool. Replace <ACCOUNT_ID> and <REGION>. Not run against AWS. The statements marked FIRST RUN or BOOTSTRAP ONLY should be attached for that step and removed after.",
+  "Statement": [
+    {
+      "Sid": "StacksNamedWarmlink",
+      "Effect": "Allow",
+      "Action": ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:CreateStack", "cloudformation:UpdateStack", "cloudformation:DeleteStack", "cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:DescribeStackResource", "cloudformation:DescribeStackResources", "cloudformation:ListStackResources", "cloudformation:GetTemplate", "cloudformation:GetTemplateSummary", "cloudformation:ListChangeSets"],
+      "Resource": "arn:aws:cloudformation:<REGION>:<ACCOUNT_ID>:stack/warmlink-*/*"
+    },
+    {
+      "Sid": "SamTransformNeededToCreateAChangeSet",
+      "Effect": "Allow",
+      "Action": "cloudformation:CreateChangeSet",
+      "Resource": "arn:aws:cloudformation:<REGION>:aws:transform/Serverless-2016-10-31"
+    },
+    {
+      "Sid": "ReadOnlyOverview",
+      "Effect": "Allow",
+      "Action": ["cloudformation:ListStacks", "cloudformation:ValidateTemplate", "cloudformation:DescribeAccountLimits", "sts:GetCallerIdentity", "lambda:GetAccountSettings", "dynamodb:ListTables", "budgets:ViewBudget", "freetier:GetAccountPlanState", "billing:GetCredits", "iam:GetRole", "iam:SimulatePrincipalPolicy"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "HandTheServiceRoleToCloudFormationOnly",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/warmlink-cfn-deploy",
+      "Condition": {"StringEquals": {"iam:PassedToService": "cloudformation.amazonaws.com"}}
+    },
+    {
+      "Sid": "SamArtifactBucket",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketVersioning"],
+      "Resource": ["arn:aws:s3:::aws-sam-cli-managed-default-samclisourcebucket-*", "arn:aws:s3:::aws-sam-cli-managed-default-samclisourcebucket-*/*"]
+    },
+    {
+      "Sid": "FIRSTRUNOnlySamCreatesItsOwnArtifactStackAndBucket",
+      "Effect": "Allow",
+      "Action": ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:GetTemplateSummary", "s3:CreateBucket", "s3:PutBucketPolicy", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:GetBucketPolicy", "s3:GetEncryptionConfiguration", "s3:GetBucketPublicAccessBlock", "s3:GetBucketTagging"],
+      "Resource": ["arn:aws:cloudformation:<REGION>:<ACCOUNT_ID>:stack/aws-sam-cli-managed-default/*", "arn:aws:s3:::aws-sam-cli-managed-default-samclisourcebucket-*"]
+    },
+    {
+      "Sid": "FrontEndUploadAndInvalidate",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:DeleteObject", "s3:GetObject", "s3:ListBucket", "s3:ListBucketVersions", "s3:DeleteObjectVersion"],
+      "Resource": ["arn:aws:s3:::warmlink-dev-*", "arn:aws:s3:::warmlink-dev-*/*"]
+    },
+    {
+      "Sid": "CloudFrontInvalidationAndRead",
+      "Effect": "Allow",
+      "Action": ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation", "cloudfront:GetDistribution", "cloudfront:ListDistributions"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SmokeTestObservation",
+      "Effect": "Allow",
+      "Action": ["logs:FilterLogEvents", "logs:GetLogEvents", "logs:DescribeLogStreams", "logs:DescribeLogGroups", "logs:StartQuery", "logs:GetQueryResults", "cloudwatch:GetMetricData", "cloudwatch:ListMetrics", "cloudwatch:DescribeAlarms", "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "lambda:GetFunctionConfiguration", "apigateway:GET", "dynamodb:DescribeTable", "dynamodb:DescribeContinuousBackups", "cognito-idp:DescribeUserPool", "cognito-idp:ListUsers"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BOOTSTRAPONLYFirstOfficerTool",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"],
+      "Resource": ["arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/warmlink-dev-data", "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/warmlink-dev-data/index/*"]
+    },
+    {
+      "Sid": "BOOTSTRAPONLYCognitoAdminForTheOfficer",
+      "Effect": "Allow",
+      "Action": ["cognito-idp:AdminCreateUser", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminGetUser", "cognito-idp:AdminInitiateAuth"],
+      "Resource": "arn:aws:cognito-idp:<REGION>:<ACCOUNT_ID>:userpool/*"
+    },
+    {
+      "Sid": "BOOTSTRAPONLYReadTheThreeGeneratedSecrets",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:warmlink-dev-*"
+    },
+    {
+      "Sid": "NeverTheseEvenByMistake",
+      "Effect": "Deny",
+      "Action": ["iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateRole", "iam:AttachRolePolicy", "iam:PutRolePolicy", "iam:CreatePolicy", "organizations:*", "account:*", "wafv2:*", "bedrock:*", "geo:*", "geo-routes:*", "ses:*", "sns:Publish", "ce:*"],
+      "Resource": "*"
+    }
+  ]
+}

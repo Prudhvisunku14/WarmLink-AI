@@ -1,0 +1,12 @@
+{
+  "Version": "2012-10-17",
+  "Comment": "PROPOSAL, NOT CREATED. Trust policy for a CloudFormation service role named warmlink-cfn-deploy. Only CloudFormation, acting for this account, may assume it. The person deploying never assumes it: they pass it with sam deploy --role-arn.",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {"Service": "cloudformation.amazonaws.com"},
+      "Action": "sts:AssumeRole",
+      "Condition": {"StringEquals": {"aws:SourceAccount": "<ACCOUNT_ID>"}}
+    }
+  ]
+}

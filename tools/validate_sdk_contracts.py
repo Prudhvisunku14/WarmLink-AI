@@ -402,7 +402,7 @@ def minimal(shape, depth=0):
 
 def run_stubbed():
     import time as _time
-    from botocore.stub import Stubber
+    from botocore.stub import ANY, Stubber
     from botocore.validate import validate_parameters
     from botocore.exceptions import ParamValidationError
     from aws import bedrock, notifications, routing_aws
@@ -486,6 +486,63 @@ def run_stubbed():
         ok, why = valid("cognito-idp", op, params)
         check("stubbed", f"Cognito {op} request shape is valid against the real model", ok, why)
     del idp, _time
+
+    # ---- the read-only preflight (tools/aws_preflight.py): the REAL tool code drives Stubber-backed clients, so every request it builds is validated -----
+    sys.path.insert(0, str(ROOT / "tools"))
+    import aws_preflight as pf
+    sess = botocore.session.get_session()
+
+    def stubbed(service, region=REGION):
+        c = boto3.client(service, region_name=region)
+        return c, Stubber(c)
+
+    def shape(service, op):
+        return sess.get_service_model(service).operation_model(op).output_shape
+
+    acct = "123456789012"
+    sso = f"arn:aws:sts::{acct}:assumed-role/AWSReservedSSO_Dev_abc123/person"
+    n_sim = -(-len(pf.proposal_actions()) // 50)
+    parts = {s: stubbed(s) for s in ("sts", "iam", "freetier", "billing", "budgets", "lambda", "cloudformation", "dynamodb")}
+    parts["freetier"] = stubbed("freetier", "us-east-1")
+    parts["billing"] = stubbed("billing", "us-east-1")
+    parts["budgets"] = stubbed("budgets", "us-east-1")
+    role = minimal(shape("iam", "GetRole"))
+    role["Role"].update({"Path": "/aws-reserved/sso.amazonaws.com/", "RoleName": "AWSReservedSSO_Dev_abc123", "RoleId": "AROA" + "X" * 17,
+                         "Arn": f"arn:aws:iam::{acct}:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_Dev_abc123"})
+    sim = lambda **kw: {"EvaluationResults": [{"EvalActionName": a, "EvalDecision": "allowed", "MatchedStatements": [], "MissingContextValues": []} for a in kw["ActionNames"]]}  # noqa: E731
+    parts["sts"][1].add_response("get_caller_identity", {"UserId": "x", "Account": acct, "Arn": sso}, expected_params={})
+    parts["iam"][1].add_response("get_role", role, expected_params={"RoleName": "AWSReservedSSO_Dev_abc123"})
+    for i in range(n_sim):
+        chunk = pf.proposal_actions()[i * 50:(i + 1) * 50]
+        parts["iam"][1].add_response("simulate_principal_policy", sim(ActionNames=chunk), expected_params={"PolicySourceArn": role["Role"]["Arn"], "ActionNames": chunk, "ResourceArns": ["*"]})
+    parts["freetier"][1].add_response("get_account_plan_state", {"accountId": acct, "accountPlanType": "PAID", "accountPlanStatus": "ACTIVE",
+                                                                  "accountPlanRemainingCredits": {"amount": 80.5, "unit": "USD"}}, expected_params={})
+    cr = minimal(shape("billing", "GetCredits").members["credits"].member)
+    cr.update({"creditType": "PROMOTIONAL", "remainingAmount": {"currencyCode": "USD", "currencyAmount": "80.50"}, "applicableProductNames": ["AWS Lambda"]})
+    parts["billing"][1].add_response("get_credits", {"credits": [cr]}, expected_params={"accountId": acct, "startDate": ANY, "endDate": ANY})
+    parts["budgets"][1].add_response("describe_budgets", {"Budgets": []}, expected_params={"AccountId": acct})
+    parts["lambda"][1].add_response("get_account_settings", {"AccountLimit": {"ConcurrentExecutions": 1000, "UnreservedConcurrentExecutions": 1000}}, expected_params={})
+    parts["cloudformation"][1].add_response("list_stacks", {"StackSummaries": []}, expected_params={})
+    parts["dynamodb"][1].add_response("list_tables", {"TableNames": []}, expected_params={})
+    lines = []
+    for _, st in parts.values():
+        st.activate()
+    try:
+        rep = pf.run({k: v[0] for k, v in parts.items()}, REGION, env={}, out=lines.append)
+        pending = []
+        for k, (_, st) in parts.items():
+            try:
+                st.assert_no_pending_responses()
+            except AssertionError as exc:
+                pending.append(f"{k}: {str(exc)[:120]}")
+    finally:
+        for _, st in parts.values():
+            st.deactivate()
+    status = {r[0]: r[1] for r in rep.rows}
+    check("stubbed", "preflight: every request it builds (identity, role, policy simulation, plan, credits, budgets, Lambda limit, stacks, tables) passes the real models and is exactly what was expected",
+          not pending and all(status.get(k) == "OK" for k in ("identity", "account plan", "permission simulation", "lambda concurrency", "stacks", "tables")),
+          "; ".join(pending) + " | " + " | ".join(ln[:230] for ln in lines if "LIMITED" in ln or "WARN" in ln))
+    check("stubbed", "preflight: the credit line is read from a GetCredits-shaped answer and the account number appears masked only", any("80.50" in ln for ln in lines) and acct not in "\n".join(lines))
 
 
 # ======================================================================================================================================

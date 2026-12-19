@@ -112,3 +112,14 @@ Every variable the AWS integration reads. None of them holds a secret; a secret 
 | `WARMLINK_REGISTER_LIMIT` *(existing)* | registration rate limit of the local application | local default |
 
 The same list, with comments, is in `.env.example`; `tests/test_repository_ready.py` checks that every name listed there is actually read by the code.
+
+## Account preflight and its offline checks (Phase 5D.2)
+
+`tools/aws_preflight.py` is the **read-only** tool for the moment you have AWS credentials: masked identity, plan, credits, budgets, Lambda concurrency limit, existing `warmlink-*` stacks and tables, and an IAM policy simulation of the proposed deployer policy. It cannot be reached without `--i-authorise-read-only-aws-calls`, calls only an allow-list of `Get*`/`List*`/`Describe*`/`SimulatePrincipalPolicy` operations, and is **not run yet** (no credentials exist on this machine). See [aws-account-readiness.md](aws-account-readiness.md) section 7.
+
+Offline checks that need no account (the first uses the standard library only; the second needs the validation venv):
+
+```text
+py -3.12 -X utf8 -B -m unittest tests.test_aws_preflight tests.test_aws_infra       # 65 tests: the preflight tool, the proposed IAM policies, the templates incl. the budget
+D:\wl_venv_5d1\Scripts\python.exe -X utf8 -B tools\validate_sdk_contracts.py stubbed  # 22 checks: every preflight request validated against the real botocore models
+```

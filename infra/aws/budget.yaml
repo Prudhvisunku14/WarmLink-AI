@@ -1,14 +1,14 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   WarmLink AI monthly cost budget. A TEMPLATE ONLY: it has not been created and creating it needs the project owner's approval.
-  A budget sends notifications; it does not stop spending. See docs/aws-cost-estimate.md.
+  A budget sends notifications; it does not stop spending. See docs/aws-cost-controls.md.
 
 Parameters:
   MonthlyLimitUsd:
     Type: Number
     Default: 25
     MinValue: 1
-    Description: Monthly limit in US dollars for everything tagged Project=warmlink.
+    Description: Monthly limit in US dollars, measured BEFORE credits are applied (gross usage), so the alerts still fire while promotional credits are paying the bill.
   NotifyEmail:
     Type: String
     AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
@@ -16,6 +16,17 @@ Parameters:
   ProjectTag:
     Type: String
     Default: warmlink
+  TagFilterValue:
+    Type: String
+    Default: ""
+    Description: >-
+      Empty (the default) watches the whole account, which is right for a dedicated dev account and is the only choice that works on day one.
+      A value such as warmlink restricts the budget to resources tagged Project=<value>, but only AFTER the Project tag has been activated as a
+      cost allocation tag (up to 24 hours to appear plus up to 24 hours to activate, not retroactive); until then such a budget sees nothing and never alerts.
+
+Conditions:
+  UseTagFilter:
+    Fn::Not: [{Fn::Equals: [{Ref: TagFilterValue}, ""]}]
 
 Resources:
   MonthlyBudget:
@@ -30,10 +41,34 @@ Resources:
           Amount:
             Ref: MonthlyLimitUsd
           Unit: USD
+        CostTypes:
+          IncludeCredit: false
+          IncludeRefund: false
+          IncludeTax: true
+          IncludeSubscription: true
+          IncludeSupport: true
+          IncludeUpfront: true
+          IncludeRecurring: true
+          IncludeOtherSubscription: true
+          IncludeDiscount: true
+          UseBlended: false
+          UseAmortized: false
         CostFilters:
-          TagKeyValue:
-            - Fn::Join: ["$", ["user:Project", {Ref: ProjectTag}]]
+          Fn::If:
+            - UseTagFilter
+            - TagKeyValue:
+                - Fn::Join: ["$", ["user:Project", {Ref: TagFilterValue}]]
+            - Ref: AWS::NoValue
       NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 20
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: NotifyEmail
         - Notification:
             NotificationType: ACTUAL
             ComparisonOperator: GREATER_THAN
@@ -47,6 +82,15 @@ Resources:
             NotificationType: ACTUAL
             ComparisonOperator: GREATER_THAN
             Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: NotifyEmail
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
             ThresholdType: PERCENTAGE
           Subscribers:
             - SubscriptionType: EMAIL

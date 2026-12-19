@@ -2,7 +2,7 @@
 
 *Written for: the project owner, who must approve any spend before Phase 5D.*
 
-**This is a calculation, not a quote and not a bill.** It comes from `tools/aws_cost_model.py`, which never contacts AWS. The unit prices in that file are approximate list prices for Asia Pacific (Mumbai) **written from memory and not fetched from AWS**; AWS changes prices and free-tier terms. Check every price on the AWS pricing pages and edit `PRICES` before relying on a total. No AWS resource exists and nothing has been billed.
+**This is a calculation, not a quote and not a bill.** It comes from `tools/aws_cost_model.py`, which never contacts AWS. **Phase 5D.2 update (2026-12-19):** the unit prices were compared with AWS's public pages; CloudFront's India rates were corrected (HTTPS requests 0.012 per 10,000, not 0.009), and the tool now records which prices were confirmed, which were seen only at the US East rate and which could not be found (`PROVENANCE`). Most Mumbai rates were not visible on those pages and remain assumptions. The corrected totals, the spending ceiling, runaway-cost scenarios and teardown costs are in [aws-cost-controls.md](aws-cost-controls.md); where the two differ, **that document and the table below, as regenerated, win**. No AWS resource exists and nothing has been billed.
 
 Reproduce: `py -3.12 -X utf8 -B tools/aws_cost_model.py` (add `--json` for the inputs and outputs of each workload).
 
@@ -17,7 +17,7 @@ Reproduce: `py -3.12 -X utf8 -B tools/aws_cost_model.py` (add `--json` for the i
 | DynamoDB reads | 0.03 | 0.84 | 37.80 |
 | DynamoDB storage + point-in-time recovery | 0.01 | 0.11 | 1.14 |
 | Cognito | 0.00 | 0.00 | 30.00 |
-| CloudFront | 0.00 | 0.00 | 22.50 |
+| CloudFront | 0.00 | 0.00 | 30.00 |
 | S3 (front end, ~3 MB with versions) | 0.01 | 0.01 | 0.01 |
 | EventBridge + SQS | 0.00 | 0.06 | 3.50 |
 | CloudWatch Logs | 0.06 | 1.05 | 21.09 |
@@ -26,9 +26,9 @@ Reproduce: `py -3.12 -X utf8 -B tools/aws_cost_model.py` (add `--json` for the i
 | Amazon Location routes (optional) | 0.00 | 10.00 | 200.00 |
 | AWS WAF (optional, **fixed**) | 0.00 | 0.00 | 28.00 |
 | Amazon Bedrock (optional) | 0.00 | 0.00 | 0.00 |
-| **Total** | **≈ 3.28** | **≈ 26.59** | **≈ 791.90** |
+| **Total** | **≈ 3.28** | **≈ 26.59** | **≈ 799.40** |
 | of which fixed whatever the use | 2.50 | 2.50 | 30.50 |
-| **Range** (half / assumed / double the volume) | ≈ 3 / 3 / 4 | ≈ 15 / 27 / 50 | ≈ 382 / 792 / 1805 |
+| **Range** (half / assumed / double the volume) | ≈ 3 / 3 / 4 | ≈ 15 / 27 / 50 | ≈ 384 / 799 / 1822 |
 
 ## Workload assumptions
 
@@ -49,7 +49,7 @@ Other fixed assumptions: about 1.5 KB of log per request; about 6 KB per API res
 ## What the numbers say
 
 1. **A hackathon-scale deployment is a few dollars a month**, and most of that is the *fixed* part: three Secrets Manager secrets (about 1.20) and alarms and metrics beyond the free allowance (about 1.30). It is not zero even if nobody visits.
-2. **The board-as-one-aggregate design is the cost driver at scale.** Every state-changing request rewrites the whole compressed board, so DynamoDB writes grow with *board size × write count*: about 369 of the 792 dollars in the largest workload. That is the price of keeping one copy of the business rules (see [aws-architecture.md](aws-architecture.md)). If the board grows past a few hundred KB, splitting it by area is the first optimisation, and it is a design change, not a setting.
+2. **The board-as-one-aggregate design is the cost driver at scale.** Every state-changing request rewrites the whole compressed board, so DynamoDB writes grow with *board size × write count*: about 369 of the 799 dollars in the largest workload. That is the price of keeping one copy of the business rules (see [aws-architecture.md](aws-architecture.md)). If the board grows past a few hundred KB, splitting it by area is the first optimisation, and it is a design change, not a setting.
 3. **Lambda compute is the second driver** (about 52). Each API call that touches the optimiser can run for seconds; the model uses an average.
 4. **Optional paid services dominate when switched on**: route calculation (200 at 400,000 routes) and WAF (about 28 fixed). Both are off by default (`LocationEnabled=false`, no `WebAclArn`).
 5. **A cost trap that was avoided:** per-route metric dimensions would create 100+ separately billed custom metrics. Metrics are emitted without dimensions; the 13 metric names are only slightly above the 10-metric free allowance.

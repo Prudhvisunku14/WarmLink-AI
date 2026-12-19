@@ -435,6 +435,22 @@ class BudgetTemplate(unittest.TestCase):
         for n in notes:
             self.assertEqual(n["Subscribers"][0]["SubscriptionType"], "EMAIL")
 
+    def test_budget_counts_gross_usage_so_credits_cannot_hide_spending(self):
+        """AWS Budgets includes credits by default, which would keep a credit-funded account at a net 0 and silence every alert."""
+        props = simple_yaml.load(BUDGET)["Resources"]["MonthlyBudget"]["Properties"]["Budget"]
+        self.assertIs(props["CostTypes"]["IncludeCredit"], False)
+        self.assertIs(props["CostTypes"]["IncludeRefund"], False)
+
+    def test_budget_has_no_tag_filter_unless_one_is_asked_for(self):
+        """A tag filter watches nothing until the tag is activated for cost allocation: the default must not depend on it."""
+        t = simple_yaml.load(BUDGET)
+        self.assertEqual(t["Parameters"]["TagFilterValue"]["Default"], "")
+        flt = t["Resources"]["MonthlyBudget"]["Properties"]["Budget"]["CostFilters"]
+        self.assertEqual(flt["Fn::If"][0], "UseTagFilter")
+        self.assertEqual(flt["Fn::If"][2], {"Ref": "AWS::NoValue"})
+        self.assertTrue(any(n["Notification"]["NotificationType"] == "ACTUAL" and n["Notification"]["Threshold"] >= 100 for n in
+                            t["Resources"]["MonthlyBudget"]["Properties"]["NotificationsWithSubscribers"]))
+
 
 class ParameterFiles(unittest.TestCase):
     def test_parameter_files_name_only_declared_parameters_and_hold_no_secret(self):

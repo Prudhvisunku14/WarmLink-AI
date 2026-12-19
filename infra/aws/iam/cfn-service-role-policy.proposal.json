@@ -1,0 +1,114 @@
+{
+  "Version": "2012-10-17",
+  "Comment": "PROPOSAL, NOT CREATED. Permissions CloudFormation needs to create and delete the warmlink-dev stack and the budget stack, held by a service role (cfn-service-role-trust.proposal.json) so the person deploying needs none of them directly. Replace <ACCOUNT_ID> and <REGION>. Scoped by the stack-name prefix warmlink-dev-: every physical name in the template begins with it. Reviewed against infra/aws/template.yaml by reading, NOT run against AWS: the first change set is the real test and may name a missing action. Known residual risk: iam:CreateRole plus iam:PutRolePolicy lets this role create a role named warmlink-dev-* with ANY inline policy; the template sets no permissions boundary yet.",
+  "Statement": [
+    {
+      "Sid": "IamRolesForTheFourFunctions",
+      "Effect": "Allow",
+      "Action": ["iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:UpdateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:TagRole", "iam:UntagRole", "iam:ListAttachedRolePolicies", "iam:PassRole"],
+      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/warmlink-dev-*"
+    },
+    {
+      "Sid": "Lambda",
+      "Effect": "Allow",
+      "Action": ["lambda:CreateFunction", "lambda:DeleteFunction", "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:TagResource", "lambda:UntagResource", "lambda:ListTags", "lambda:AddPermission", "lambda:RemovePermission", "lambda:GetPolicy", "lambda:PutFunctionEventInvokeConfig", "lambda:DeleteFunctionEventInvokeConfig", "lambda:GetFunctionEventInvokeConfig"],
+      "Resource": "arn:aws:lambda:<REGION>:<ACCOUNT_ID>:function:warmlink-dev-*"
+    },
+    {
+      "Sid": "LambdaEventSourceMappings",
+      "Effect": "Allow",
+      "Action": ["lambda:CreateEventSourceMapping", "lambda:DeleteEventSourceMapping", "lambda:GetEventSourceMapping", "lambda:UpdateEventSourceMapping", "lambda:ListEventSourceMappings"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "HttpApi",
+      "Effect": "Allow",
+      "Action": ["apigateway:GET", "apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE", "apigateway:TagResource", "apigateway:UntagResource"],
+      "Resource": ["arn:aws:apigateway:<REGION>::/apis", "arn:aws:apigateway:<REGION>::/apis/*", "arn:aws:apigateway:<REGION>::/tags/*"]
+    },
+    {
+      "Sid": "DynamoDbTable",
+      "Effect": "Allow",
+      "Action": ["dynamodb:CreateTable", "dynamodb:DeleteTable", "dynamodb:DescribeTable", "dynamodb:UpdateTable", "dynamodb:DescribeContinuousBackups", "dynamodb:UpdateContinuousBackups", "dynamodb:DescribeTimeToLive", "dynamodb:UpdateTimeToLive", "dynamodb:TagResource", "dynamodb:UntagResource", "dynamodb:ListTagsOfResource"],
+      "Resource": "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/warmlink-dev-*"
+    },
+    {
+      "Sid": "CognitoUserPool",
+      "Effect": "Allow",
+      "Action": ["cognito-idp:CreateUserPool", "cognito-idp:DeleteUserPool", "cognito-idp:UpdateUserPool", "cognito-idp:DescribeUserPool", "cognito-idp:CreateUserPoolClient", "cognito-idp:UpdateUserPoolClient", "cognito-idp:DeleteUserPoolClient", "cognito-idp:DescribeUserPoolClient", "cognito-idp:CreateGroup", "cognito-idp:UpdateGroup", "cognito-idp:DeleteGroup", "cognito-idp:GetGroup", "cognito-idp:SetUserPoolMfaConfig", "cognito-idp:GetUserPoolMfaConfig", "cognito-idp:TagResource", "cognito-idp:UntagResource", "cognito-idp:ListTagsForResource"],
+      "Resource": "arn:aws:cognito-idp:<REGION>:<ACCOUNT_ID>:userpool/*"
+    },
+    {
+      "Sid": "EventBridge",
+      "Effect": "Allow",
+      "Action": ["events:CreateEventBus", "events:DeleteEventBus", "events:DescribeEventBus", "events:PutRule", "events:DeleteRule", "events:DescribeRule", "events:EnableRule", "events:DisableRule", "events:PutTargets", "events:RemoveTargets", "events:ListTargetsByRule", "events:TagResource", "events:UntagResource", "events:ListTagsForResource"],
+      "Resource": ["arn:aws:events:<REGION>:<ACCOUNT_ID>:event-bus/warmlink-dev-*", "arn:aws:events:<REGION>:<ACCOUNT_ID>:rule/warmlink-dev-*", "arn:aws:events:<REGION>:<ACCOUNT_ID>:rule/warmlink-dev-*/*"]
+    },
+    {
+      "Sid": "Sqs",
+      "Effect": "Allow",
+      "Action": ["sqs:CreateQueue", "sqs:DeleteQueue", "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:SetQueueAttributes", "sqs:TagQueue", "sqs:UntagQueue", "sqs:ListQueueTags"],
+      "Resource": "arn:aws:sqs:<REGION>:<ACCOUNT_ID>:warmlink-dev-*"
+    },
+    {
+      "Sid": "SnsAlarmTopic",
+      "Effect": "Allow",
+      "Action": ["sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes", "sns:Subscribe", "sns:Unsubscribe", "sns:GetSubscriptionAttributes", "sns:TagResource", "sns:UntagResource", "sns:ListTagsForResource"],
+      "Resource": "arn:aws:sns:<REGION>:<ACCOUNT_ID>:warmlink-dev-*"
+    },
+    {
+      "Sid": "LogGroups",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource", "logs:TagLogGroup", "logs:UntagLogGroup", "logs:ListTagsLogGroup"],
+      "Resource": ["arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/warmlink-dev-*", "arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/lambda/warmlink-dev-*:*", "arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/apigateway/warmlink-dev-*", "arn:aws:logs:<REGION>:<ACCOUNT_ID>:log-group:/aws/apigateway/warmlink-dev-*:*"]
+    },
+    {
+      "Sid": "LogDeliveryForApiAccessLogs",
+      "Effect": "Allow",
+      "Action": ["logs:DescribeLogGroups", "logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:UpdateLogDelivery", "logs:DeleteLogDelivery", "logs:ListLogDeliveries", "logs:PutResourcePolicy", "logs:DescribeResourcePolicies"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AlarmsAndDashboard",
+      "Effect": "Allow",
+      "Action": ["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:TagResource", "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource", "cloudwatch:PutDashboard", "cloudwatch:DeleteDashboards", "cloudwatch:GetDashboard"],
+      "Resource": ["arn:aws:cloudwatch:<REGION>:<ACCOUNT_ID>:alarm:warmlink-dev-*", "arn:aws:cloudwatch::<ACCOUNT_ID>:dashboard/warmlink-dev*"]
+    },
+    {
+      "Sid": "GeneratedSecrets",
+      "Effect": "Allow",
+      "Action": ["secretsmanager:CreateSecret", "secretsmanager:DeleteSecret", "secretsmanager:DescribeSecret", "secretsmanager:UpdateSecret", "secretsmanager:PutSecretValue", "secretsmanager:TagResource", "secretsmanager:UntagResource", "secretsmanager:GetResourcePolicy"],
+      "Resource": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:warmlink-dev-*"
+    },
+    {
+      "Sid": "SecretsManagerRandomValue",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetRandomPassword",
+      "Resource": "*"
+    },
+    {
+      "Sid": "FrontendBucket",
+      "Effect": "Allow",
+      "Action": ["s3:CreateBucket", "s3:DeleteBucket", "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketPolicy", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:PutBucketPublicAccessBlock", "s3:GetBucketVersioning", "s3:PutBucketVersioning", "s3:GetEncryptionConfiguration", "s3:PutEncryptionConfiguration", "s3:GetBucketOwnershipControls", "s3:PutBucketOwnershipControls", "s3:GetBucketTagging", "s3:PutBucketTagging", "s3:GetLifecycleConfiguration", "s3:PutLifecycleConfiguration"],
+      "Resource": "arn:aws:s3:::warmlink-dev-*"
+    },
+    {
+      "Sid": "CloudFrontIdsAreGeneratedSoNoNameScope",
+      "Effect": "Allow",
+      "Action": ["cloudfront:CreateDistribution", "cloudfront:UpdateDistribution", "cloudfront:DeleteDistribution", "cloudfront:GetDistribution", "cloudfront:GetDistributionConfig", "cloudfront:CreateOriginAccessControl", "cloudfront:UpdateOriginAccessControl", "cloudfront:DeleteOriginAccessControl", "cloudfront:GetOriginAccessControl", "cloudfront:CreateCachePolicy", "cloudfront:UpdateCachePolicy", "cloudfront:DeleteCachePolicy", "cloudfront:GetCachePolicy", "cloudfront:CreateOriginRequestPolicy", "cloudfront:UpdateOriginRequestPolicy", "cloudfront:DeleteOriginRequestPolicy", "cloudfront:GetOriginRequestPolicy", "cloudfront:CreateResponseHeadersPolicy", "cloudfront:UpdateResponseHeadersPolicy", "cloudfront:DeleteResponseHeadersPolicy", "cloudfront:GetResponseHeadersPolicy", "cloudfront:TagResource", "cloudfront:UntagResource", "cloudfront:ListTagsForResource"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BudgetStack",
+      "Effect": "Allow",
+      "Action": ["budgets:ModifyBudget", "budgets:ViewBudget"],
+      "Resource": "arn:aws:budgets::<ACCOUNT_ID>:budget/warmlink-*"
+    },
+    {
+      "Sid": "NeverTheseEvenByMistake",
+      "Effect": "Deny",
+      "Action": ["iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:AttachRolePolicy", "iam:AttachUserPolicy", "iam:AttachGroupPolicy", "iam:CreatePolicy", "iam:CreatePolicyVersion", "organizations:*", "account:*", "wafv2:*", "bedrock:*", "geo:*", "geo-routes:*", "ses:*", "sns:Publish"],
+      "Resource": "*"
+    }
+  ]
+}
