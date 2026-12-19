@@ -40,7 +40,7 @@ class FakeRoutes:
 
 
 def good_answer(meters=7400, seconds=1260):
-    return {"Routes": [{"Summary": {"Overall": {"Distance": meters, "Duration": seconds}},
+    return {"Routes": [{"Summary": {"Distance": meters, "Duration": seconds},
                         "Legs": [{"Geometry": {"LineString": [[77.209, 28.6139], [77.25, 28.65]]}}]}]}
 
 
@@ -58,7 +58,7 @@ class Location(unittest.TestCase):
         r = self.provider(client).route(A, B, "car")
         self.assertEqual((r["kind"], r["status"], r["km"], r["minutes"], r["provider"]), ("road", "ok", 7.4, 21, "amazon-location"))
         self.assertEqual(r["geometry"], [[28.6139, 77.209], [28.65, 77.25]])
-        self.assertIn("No live traffic", r["detail"])
+        self.assertIn("not a live-traffic prediction", r["detail"])
         self.assertEqual(len(client.calls), 1)
 
     def test_request_shape_and_mode_mapping(self):
@@ -89,13 +89,14 @@ class Location(unittest.TestCase):
     def test_every_failure_is_unavailable_never_a_road_or_a_straight_line(self):
         for client in (FakeRoutes(error=TimeoutError("slow")), FakeRoutes(error=PermissionError("denied")), FakeRoutes(answer={}), FakeRoutes(answer={"Routes": []}),
                        FakeRoutes(answer={"Routes": [{"Summary": {}}]}), FakeRoutes(answer=good_answer(float("nan"), 10)), FakeRoutes(answer=good_answer(-5, 10)),
-                       FakeRoutes(answer={"Routes": [{"Summary": {"Overall": {"Distance": "far", "Duration": 1}}}]})):
+                       FakeRoutes(answer={"Routes": [{"Summary": {"Distance": "far", "Duration": 1}}]})):
             r = self.provider(client).route(A, B, "car")
             self.assertEqual((r["kind"], r["status"], r["km"], r["minutes"]), ("unavailable", "unavailable", None, None))
             self.assertNotIn("straight", r["kind"])
 
     def test_legs_are_summed_when_there_is_no_route_summary(self):
-        answer = {"Routes": [{"Legs": [{"TravelOnlySummary": {"Overall": {"Distance": 1000, "Duration": 120}}}, {"TravelOnlySummary": {"Overall": {"Distance": 500, "Duration": 60}}}]}]}
+        answer = {"Routes": [{"Legs": [{"VehicleLegDetails": {"Summary": {"Overview": {"Distance": 1000, "Duration": 120}}}},
+                                       {"PedestrianLegDetails": {"Summary": {"Overview": {"Distance": 500, "Duration": 60}}}}]}]}
         r = self.provider(FakeRoutes(answer=answer)).route(A, B, "car")
         self.assertEqual((r["kind"], r["km"], r["minutes"]), ("road", 1.5, 3))
 

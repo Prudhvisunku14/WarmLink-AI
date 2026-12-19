@@ -137,10 +137,25 @@ def runtime():
 # ======================================================================================================================================
 # API Gateway HTTP API (payload 2.0) <-> the application's handler
 # ======================================================================================================================================
-def client_ip(headers, source_ip, hops):
-    """The viewer's address. The right-most entries were added by trusted proxies; the entry `hops` places from the right is the viewer as the outermost trusted proxy saw them."""
+def _viewer_address(value):
+    """`CloudFront-Viewer-Address` is "ip:port" (an IPv6 address is not bracketed). Returns the address or ""."""
+    host = str(value or "").strip().rsplit(":", 1)[0].strip("[]")
+    return host if _IP.match(host) else ""
+
+
+def client_ip(headers, source_ip, hops, verified=False):
+    """The viewer's address.
+
+    `verified` means the request carried the CloudFront-only shared value, so CloudFront (which sets `CloudFront-Viewer-Address` itself) is the sender and the header
+    can be believed. Without it, or when the header is absent or malformed, fall back to X-Forwarded-For: the right-most entries were added by trusted proxies and
+    the entry `hops` places from the right is the viewer as the outermost trusted proxy saw them. The X-Forwarded-For layout (API Gateway appending CloudFront's
+    address) is an ASSUMPTION that has not been observed on AWS, which is why the viewer-address header is preferred."""
     if hops <= 0:
         return source_ip
+    if verified:
+        viewer = _viewer_address(headers.get("cloudfront-viewer-address"))
+        if viewer:
+            return viewer
     parts = [p.strip() for p in headers.get("x-forwarded-for", "").split(",") if p.strip()]
     # API Gateway appends the address of its caller (CloudFront), so the viewer is `hops` entries from the right
     if len(parts) > hops:
@@ -203,7 +218,7 @@ def invoke_web(rt, event):
         if jar:
             msg["Cookie"] = jar
         msg["Content-Length"] = str(len(raw))
-        ip = client_ip(headers, str(http_ctx.get("sourceIp", "0.0.0.0")), rt.config.trusted_proxy_hops)
+        ip = client_ip(headers, str(http_ctx.get("sourceIp", "0.0.0.0")), rt.config.trusted_proxy_hops, verified=bool(rt.origin_secret))
         query = event.get("rawQueryString") or ""
         h = rt.app.Web.__new__(rt.app.Web)
         h.rfile, h.wfile, h.headers = io.BytesIO(raw), io.BytesIO(), msg
@@ -285,6 +300,7 @@ def run_schedule(rt, task):
         out["purge"] = rt.demand.purge()
         out["board_gc"] = rt.board.collect_garbage()
         out["cognito_sync"] = rt.auth.reconcile()
+        out["audit"] = audit_health(rt)
     elif task == "health":
         out["health"] = health_metrics(rt)
     elif task == "dispatch":
@@ -293,6 +309,22 @@ def run_schedule(rt, task):
         raise ValueError("unknown task")
     rt.log.info("scheduled_task", **{k: v for k, v in out.items() if k == "task"})
     return out
+
+
+def audit_health(rt):
+    """Verify the hash chain of every audit stream and publish AuditChainBroken (the number of broken streams). This makes tampering DETECTED within the hour; it does not
+    prevent it (an administrator of the table can still rewrite history, see docs/aws-security.md). Only stream names and the first bad position are reported."""
+    streams = {"auth": rt.accounts.log, "approvals": rt.approvals.log, "notifications": rt.notifier.log}
+    broken, counted = {}, {}
+    for name, log in streams.items():
+        ok, n = log.verify()
+        counted[name] = n if ok else 0
+        if not ok:
+            broken[name] = n
+    obs.put_metric("AuditChainBroken", len(broken))
+    if broken:
+        rt.log.error("audit_chain_broken", streams=sorted(broken), first_bad_position=broken)
+    return {"streams": len(streams), "entries": counted, "broken": broken}
 
 
 def health_metrics(rt):

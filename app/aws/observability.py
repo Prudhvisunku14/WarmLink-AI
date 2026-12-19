@@ -107,7 +107,7 @@ class Logger:
 
 # Metric names the alarms and the dashboard in infra/aws/template.yaml refer to. Dimensions: Route (a route template, never a path with ids) and Outcome.
 METRICS = ("Requests", "ClientErrors", "ServerErrors", "LatencyMs", "AuthFailures", "ApprovalFailures", "DispatchFailures", "EventsProcessed", "EventsFailed",
-           "OutboxPending", "ConditionConflicts", "Throttles")
+           "OutboxPending", "ConditionConflicts", "Throttles", "AuditChainBroken")
 
 
 def emf(metric, value, unit="Count", dimensions=None, now=None):

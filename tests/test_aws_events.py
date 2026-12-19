@@ -333,6 +333,20 @@ class Delivery(unittest.TestCase):
         self.assertEqual(out, {"batchItemFailures": [{"itemIdentifier": "m2"}, {"itemIdentifier": "m3"}]})
 
 
+    def test_an_eventbridge_wrapper_around_the_event_is_unwrapped_but_a_bare_event_is_unchanged(self):
+        e = ev(n=7)
+        wrapper = {"version": "0", "id": "eb-own-id-different-from-ours", "detail-type": e["type"], "source": e["source"], "account": "123456789012", "region": "ap-south-1",
+                   "time": "2026-01-01T00:00:00Z", "resources": [], "detail": e}
+        self.assertEqual(E.unwrap(wrapper), e)
+        self.assertEqual(E.unwrap(e), e, "the rule target normally passes only $.detail, so the body is already the event")
+        for odd in ({"detail": "text", "detail-type": "x"}, {"detail": e}, ["detail"], "x", None):
+            self.assertEqual(E.unwrap(odd), odd, "anything else is left for validate() to refuse")
+        seen = []
+        fn = E.sqs_handler(self.consumer(lambda event: seen.append(event["id"])))
+        out = fn({"Records": [{"messageId": "m1", "body": json.dumps(wrapper)}]})
+        self.assertEqual((out, seen), ({"batchItemFailures": []}, [e["id"]]), "deduplication uses OUR event id, never the one EventBridge assigns")
+
+
 class FakeClient:
     def __init__(self):
         self.calls = []

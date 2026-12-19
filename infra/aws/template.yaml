@@ -215,7 +215,7 @@ Resources:
           TemporaryPasswordValidityDays: 1
       AccountRecoverySetting:
         RecoveryMechanisms:
-          - Name: verified_email
+          - Name: admin_only
             Priority: 1
       UserPoolTags:
         Project:
@@ -459,6 +459,7 @@ Resources:
         - Id: consumer-queue
           Arn:
             Fn::GetAtt: [EventQueue, Arn]
+          InputPath: $.detail
           RetryPolicy:
             MaximumRetryAttempts: 8
             MaximumEventAgeInSeconds: 3600
@@ -967,7 +968,7 @@ Resources:
     Properties:
       FunctionName:
         Fn::Sub: "${ProjectName}-${Environment}-worker"
-      Description: Heavy optimisation jobs. Declared and DISABLED: the source mapping is off until Phase 5D decides it is needed.
+      Description: "Heavy optimisation jobs. Declared and DISABLED (the source mapping is off until it is needed)."
       CodeUri: ../../build/lambda/
       Handler: aws.lambda_handler.worker_handler
       Timeout: 900
@@ -1222,7 +1223,7 @@ Resources:
           Fn::Sub: "${ProjectName}-${Environment}-api-origin"
         HeadersConfig:
           HeaderBehavior: whitelist
-          Headers: [Origin, Content-Type, X-CSRF-Token, X-Correlation-Id]
+          Headers: [Origin, Content-Type, X-CSRF-Token, X-Correlation-Id, CloudFront-Viewer-Address]
         CookiesConfig:
           CookieBehavior: all
         QueryStringsConfig:
@@ -1256,7 +1257,6 @@ Resources:
               Override: true
   Distribution:
     Type: AWS::CloudFront::Distribution
-    DependsOn: OriginVerifySecret
     Properties:
       DistributionConfig:
         Enabled: true
@@ -1563,6 +1563,20 @@ Resources:
       Period: 300
       EvaluationPeriods: 2
       Threshold: 20
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - Ref: AlarmTopic
+  AuditChainAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The hourly check found an audit stream whose hash chain does not verify. An entry was changed, removed or inserted. Treat as a security incident.
+      Namespace: WarmLink
+      MetricName: AuditChainBroken
+      Statistic: Maximum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions:

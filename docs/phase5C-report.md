@@ -2,6 +2,8 @@
 
 *Written for: the project owner, who must decide whether Phase 5C is accepted and whether to proceed to Phase 5D (deployment).*
 
+> **Superseded in part by [phase5D1-report.md](phase5D1-report.md).** Phase 5D.1 installed `cfn-lint` and the SAM CLI (the template now passes both), found and fixed an event-delivery bug and a guessed response parser, changed the cost estimates (transactional writes cost double) and closed a password-recovery exposure. Where this report says the template was not validated, or quotes cost totals, read the 5D.1 report.
+
 **Headline.** Phase 5C is complete **locally**. The AWS integration is written and tested **against in-memory fakes only**. **Nothing was deployed, no AWS resource was created, no AWS API was called, no paid service was activated, no email or SMS was sent, no live database was touched, nothing was pushed or committed.** `cfn-lint`, `sam validate` and boto3 are not installed, so the template has not been validated by any AWS tool. The local application is unchanged in behaviour and remains the default. Baseline commit: `5837ad7`.
 
 ## 1. AWS architecture selected

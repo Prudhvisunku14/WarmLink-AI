@@ -45,7 +45,7 @@ PRICES = {
     "waf_per_million_requests": 0.60,
 }
 
-STACK = {"secrets": 3, "alarms": 13, "dashboards": 1, "custom_metrics": 12}
+STACK = {"secrets": 3, "alarms": 14, "dashboards": 1, "custom_metrics": 13}
 
 WORKLOADS = {
     "small hackathon demo": {
@@ -72,7 +72,8 @@ def model(w, p=PRICES, stack=STACK):
     write_units_per_board_write = w["board_kb_gz"] + 10             # one unit per KB, plus the audit and approval items written with it
     writes = n * w["write_share"]
     reads = n
-    ddb_write_units = writes * write_units_per_board_write + n * 1.0         # plus small counters, rate-limit items, idempotency leases
+    # a transactional write costs TWO units per KB (DynamoDB prices TransactWriteItems at double); every state change here is a transaction
+    ddb_write_units = 2 * (writes * write_units_per_board_write + n * 1.0)    # plus small counters, rate-limit items, idempotency leases
     ddb_read_units = reads * read_units_per_request * 0.6                     # 60% of requests read the board; the rest read small items
     lines = {}
     lines["Lambda requests"] = (n + w["schedule_invocations"] + w["events"] / 10) / 1e6 * p["lambda_per_million_requests"]
@@ -102,20 +103,43 @@ def model(w, p=PRICES, stack=STACK):
     return {"lines": {k: round(v, 2) for k, v in lines.items()}, "total": round(total, 2), "fixed_part": round(fixed, 2), "ddb_write_units": int(ddb_write_units), "ddb_read_units": int(ddb_read_units)}
 
 
+RANGE_FACTORS = (0.5, 1.0, 2.0)      # low / likely / high: the assumed volumes halved and doubled. Prices are not varied; check them separately.
+
+
+def volume_range(w):
+    """Totals at half, the assumed and double the volume. Fixed items (secrets, alarms, scheduled invocations, WAF's own price) do not move."""
+    out = []
+    for f in RANGE_FACTORS:
+        scaled = dict(w, api_requests=int(w["api_requests"] * f), active_users=int(w["active_users"] * f), page_loads=int(w["page_loads"] * f), events=int(w["events"] * f),
+                      optional={k: (v * f if isinstance(v, (int, float)) and not isinstance(v, bool) else v) for k, v in w["optional"].items()})
+        out.append(model(scaled)["total"])
+    return out
+
+
+def idle_month():
+    """A dev stack that exists but nobody uses: only the fixed items and the schedules."""
+    w = dict(WORKLOADS["small hackathon demo"], api_requests=0, active_users=0, page_loads=0, events=0, optional={})
+    return model(w)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
-    out = {name: {**w, **model(w)} for name, w in WORKLOADS.items()}
+    out = {name: {**w, **model(w), "range_low_likely_high": volume_range(w)} for name, w in WORKLOADS.items()}
+    out["idle dev stack (no traffic)"] = {**idle_month(), "note": "created and left running with schedules enabled"}
     if args.json:
         print(json.dumps(out, indent=2))
         return
+    idle = out.pop("idle dev stack (no traffic)")
     names = list(out)
     print(f"{'line (USD per month)':50s}" + "".join(f"{n[:26]:>28s}" for n in names))
     for line in out[names[0]]["lines"]:
         print(f"{line:50s}" + "".join(f"{out[n]['lines'][line]:28.2f}" for n in names))
     print(f"{'TOTAL':50s}" + "".join(f"{out[n]['total']:28.2f}" for n in names))
     print(f"{'  of which fixed regardless of use':50s}" + "".join(f"{out[n]['fixed_part']:28.2f}" for n in names))
+    print(f"{'  range: half / assumed / double the volume':50s}" + "".join(f"{'/'.join(f'{x:.0f}' for x in out[n]['range_low_likely_high']):>28s}" for n in names))
+    print(f"\nIdle dev stack with schedules on and no users: about {idle['total']:.2f} USD per month (lines: " + ", ".join(f"{k} {v:.2f}" for k, v in idle["lines"].items() if v) + ")")
     print("\nApproximate list prices from memory, not fetched, not a quote. See docs/aws-cost-estimate.md for what each line assumes.")
 
 

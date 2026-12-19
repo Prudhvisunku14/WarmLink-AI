@@ -377,13 +377,22 @@ class Consumer:
         return failures
 
 
+def unwrap(body):
+    """The application's event from an SQS message body. The template's rule target passes only `$.detail`, so the body already IS the event; if a delivery ever
+    carries EventBridge's full wrapper (detail-type, source, account, detail ...), the event is taken out of `detail`. Anything else is returned unchanged and
+    `validate` decides."""
+    if isinstance(body, dict) and "detail" in body and "detail-type" in body and "type" not in body and isinstance(body["detail"], dict):
+        return body["detail"]
+    return body
+
+
 def sqs_handler(consumer):
     """A Lambda handler for an SQS event source with ReportBatchItemFailures: only the failed messages are retried."""
     def handler(event, context=None):
         failures = []
         for rec in event.get("Records", []):
             try:
-                consumer.handle(json.loads(rec["body"]))
+                consumer.handle(unwrap(json.loads(rec["body"])))
             except Exception:
                 failures.append({"itemIdentifier": rec["messageId"]})
         return {"batchItemFailures": failures}

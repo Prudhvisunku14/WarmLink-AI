@@ -16,7 +16,9 @@
 | Routing | fake Location client | Mode mapping, snapping of private points, fallback, no straight-line labelled as road | The real Amazon Location response shape and coverage (unverified) |
 | Bedrock | fake Converse client | Prompt hardening, output sanitising, fallback | Any model output (**no model was invoked**) |
 | Lambda adapter | the real `Web` handler driven with synthetic API Gateway v2 events | The same routes, authorisation and headers as local; cookie mapping; origin check; 404/401/403 behaviour | API Gateway's actual event content, timeouts or payload limits |
-| Infrastructure template | `tools/simple_yaml.py` (restricted reader) + structural assertions | Resources exist; no public bucket; no wildcard allow; queues have DLQs; tags; parameters | **CloudFormation validity.** This is not `cfn-lint`, not `sam validate`, not a deployment. |
+| Infrastructure template (in the unit suite) | `tools/simple_yaml.py` (restricted reader) + structural assertions | Resources exist; no public bucket; no wildcard allow; queues have DLQs; tags; parameters; recovery admin-only; rule passes `$.detail` | CloudFormation validity. The restricted reader once accepted a line real YAML rejects, which is why the next row exists. |
+| Infrastructure template (validation venv, Phase 5D.1) | `cfn-lint` and `sam validate --lint`, `sam build` | The template is valid YAML, valid SAM and passes cfn-lint's rules; the package builds for python3.12/arm64 | That CloudFormation can create the stack, that IAM is sufficient, any runtime behaviour. Not a deployment. |
+| SDK contracts (validation venv, Phase 5D.1) | `tools/validate_sdk_contracts.py`: botocore service models, moto emulator, botocore Stubber | Every request the code builds is valid for the real API model; the repository tests pass through the real `DynamoTable`; `from_environment` starts and serves a sign-in on real boto3 clients | Anything about AWS itself. moto is an independent re-implementation, not AWS; it does not implement `ClientRequestToken` and does not serialise concurrent writes. |
 | Package | `tools/build_lambda_package.py --verify` | Only allowed files, size limits, handlers import with the standard library alone | Cold-start time or the runtime's boto3 version |
 | Cost | `tools/aws_cost_model.py` | Arithmetic on stated assumptions | Any real price or bill |
 
@@ -44,6 +46,28 @@ py -3.12 -X utf8 -B -m unittest tests.test_phase55b tests.test_repository_ready
 `tests/test_aws_board.py` is slow (about 30 s per test in its last class) because it runs the dispatch engine on the demonstration world.
 
 Browser checks (they start their own server on a temporary demo folder and never touch real data; run **one at a time**): `tools/browser_check.py`, `tools/browser_routes.py`, `tools/browser_demo.py`, `tools/browser_phase5b1.py`, `tools/browser_phase5b2.py`. Their purpose in Phase 5C is to confirm that routing every `fetch` through `apiUrl(...)` in `web/runtime-config.js` did not change the local application.
+
+## Validation tools (Phase 5D.1): an isolated virtual environment
+
+The unit suite needs nothing outside the standard library. The checks below need extra packages, so they live in a **throwaway virtual environment** that is not part of the project (the project's tests deliberately run without boto3). Nothing here needs an AWS account, credentials or the network beyond installing packages.
+
+```text
+py -3.12 -m venv <venv>
+<venv>/python -m pip install aws-sam-cli "moto[dynamodb,sqs,events,cognitoidp,secretsmanager,server]"
+        # brings cfn-lint, boto3 and botocore; checked versions: aws-sam-cli 1.175.0, cfn-lint 1.58.0, boto3 1.44.5, moto 5.2.7
+
+set SAM_CLI_TELEMETRY=0                      # PowerShell: $env:SAM_CLI_TELEMETRY = "0"; SAM prints a telemetry notice on first run and collects by default
+
+<venv>/cfn-lint infra/aws/template.yaml infra/aws/budget.yaml
+<venv>/sam validate --lint --template-file infra/aws/template.yaml --region ap-south-1
+py -3.12 -X utf8 -B tools/build_lambda_package.py --out build/lambda --verify          # build/ is ignored by Git
+<venv>/sam build --template-file infra/aws/template.yaml --build-dir <empty folder>
+<venv>/python -X utf8 -B tools/validate_sdk_contracts.py all
+```
+
+`sam validate` and `sam build` made no AWS call in the checked run: no AWS profile or environment variables existed. `tools/validate_sdk_contracts.py` installs a socket guard that refuses any connection to a non-loopback address and reports how many it blocked (must be 0), and uses fake credentials.
+
+The expected result of `validate_sdk_contracts.py all` is 0 failures. Its skips are **not passes**: 7 repository tests use `MemoryTable` fault injection that an emulator cannot offer, 1 check (replayed `ClientRequestToken`) needs real DynamoDB, and 6 unit tests assert something that is false inside that tool (for instance "boto3 was never imported").
 
 ## What would be needed for a real-AWS test (not done)
 

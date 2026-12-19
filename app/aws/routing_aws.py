@@ -67,7 +67,7 @@ class AmazonLocationProvider(Provider):
 
     def describe(self):
         return {**super().describe(), "modes": {k: v[0] for k, v in MODES.items()}, "live_traffic": False, "bicycle": "not offered",
-                "status": "not cloud-tested", "note": "Typical-conditions durations. No live traffic. Positions of volunteers are snapped to about 100 m before leaving the process."}
+                "status": "not cloud-tested", "note": "Durations are requested without a departure time, so they are not a live-traffic prediction (the service's own traffic handling has not been checked against AWS). Positions of volunteers are snapped to about 100 m before leaving the process."}
 
     def identity(self):
         return {**self.describe(), "region": self.config.region}
@@ -86,13 +86,18 @@ class AmazonLocationProvider(Provider):
             raise ValueError("no route returned")
         route = routes[0]
         meters = seconds = None
+        # The real output model (botocore "geo-routes" CalculateRoutes, checked in Phase 5D.1): Routes[].Summary.Distance is metres and .Duration is seconds, both
+        # integers. When a route carries no summary, the legs' own overview figures are summed:
+        # Legs[].VehicleLegDetails.Summary.Overview or Legs[].PedestrianLegDetails.Summary.Overview, each with Distance and Duration.
         summary = route.get("Summary") or {}
-        overall = (summary.get("Overall") or summary.get("TravelOnly") or summary)
-        if isinstance(overall, dict) and "Distance" in overall and "Duration" in overall:
-            meters, seconds = overall["Distance"], overall["Duration"]
+        if isinstance(summary, dict) and "Distance" in summary and "Duration" in summary:
+            meters, seconds = summary["Distance"], summary["Duration"]
         else:
             legs = route.get("Legs") or []
-            parts = [((leg.get("TravelOnlySummary") or {}).get("Overall") or (leg.get("TravelOnlySummary") or {})) for leg in legs]
+            parts = []
+            for leg in legs:
+                details = leg.get("VehicleLegDetails") or leg.get("PedestrianLegDetails") or {}
+                parts.append(((details.get("Summary") or {}).get("Overview")) or {})
             if legs and all(isinstance(p, dict) and "Distance" in p and "Duration" in p for p in parts):
                 meters, seconds = sum(p["Distance"] for p in parts), sum(p["Duration"] for p in parts)
         if meters is None or seconds is None:
@@ -144,7 +149,7 @@ class AmazonLocationProvider(Provider):
         km, minutes, geometry = got
         note = MODES[vehicle][1]
         return self._result(a, b, vehicle, "road", km, minutes, geometry,
-                            "Computed by Amazon Location Service for typical conditions. No live traffic." + (" " + note if note else ""))
+                            "Computed by Amazon Location Service with no departure time given, so it is not a live-traffic prediction." + (" " + note if note else ""))
 
 
 class FallbackProvider(Provider):

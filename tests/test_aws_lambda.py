@@ -296,6 +296,16 @@ class OriginVerificationAndClientAddress(unittest.TestCase):
         self.assertEqual(L.client_ip({"x-forwarded-for": "<script>, 130.176.0.1"}, "130.176.0.1", 1), "130.176.0.1")
         self.assertEqual(L.client_ip({"x-forwarded-for": "198.51.100.9"}, "130.176.0.1", 0), "130.176.0.1", "no trusted proxy: the socket address")
 
+    def test_viewer_address_header_is_used_only_after_the_origin_check(self):
+        h = {"cloudfront-viewer-address": "198.51.100.77:46532", "x-forwarded-for": "203.0.113.5, 130.176.0.1"}
+        self.assertEqual(L.client_ip(h, "130.176.0.1", 1, verified=True), "198.51.100.77")
+        self.assertEqual(L.client_ip(h, "130.176.0.1", 1, verified=False), "203.0.113.5", "not verified: the header is ignored")
+        v6 = {"cloudfront-viewer-address": "2001:db8::1:46532"}
+        self.assertEqual(L.client_ip(v6, "130.176.0.1", 1, verified=True), "2001:db8::1")
+        for bad in ("<script>:1", "", "not an address", ":::"):
+            self.assertEqual(L.client_ip({"cloudfront-viewer-address": bad}, "130.176.0.1", 1, verified=True), "130.176.0.1", bad)
+        self.assertEqual(L.client_ip(h, "130.176.0.1", 0, verified=True), "130.176.0.1", "no trusted proxy configured: the socket address")
+
     def test_rate_limits_follow_the_viewer_not_the_edge(self):
         def attempts(viewer):
             codes = []
@@ -358,6 +368,30 @@ class OtherEntryPoints(unittest.TestCase):
         self.assertEqual(out["relay"]["pending"], 1)
         self.assertIn("skipped", out["relay"])
 
+    def test_maintenance_verifies_every_audit_chain_and_reports_a_tampered_entry(self):
+        rt = make_runtime()
+        for i in range(3):
+            rt.approvals.audit("rule-engine", "automation_error", "x", f"r{i}", "", {"error": "boom"})
+        rt.notifier.log.append("system", "sent", "n", "r1")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            clean = L.audit_health(rt)
+        self.assertEqual(clean["broken"], {})
+        self.assertGreaterEqual(clean["entries"]["approvals"], 3)
+        self.assertIn('"AuditChainBroken":0', buf.getvalue().replace(" ", ""))
+        # an administrator rewrites one entry's body directly in the table (no application path can do this)
+        key = ("AUDIT#approvals", f"{2:012d}")
+        item = rt.table.get(*key)
+        rt.table.put({**item, "body": item["body"].replace("boom", "edited")})        # an unconditional put: what an administrator of the table could do
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            bad = L.audit_health(rt)
+        self.assertEqual(list(bad["broken"]), ["approvals"])
+        self.assertIn('"AuditChainBroken":1', buf.getvalue().replace(" ", ""))
+        logged = rt.stream.getvalue()
+        self.assertIn("audit_chain_broken", logged)
+        self.assertNotIn("edited", logged + buf.getvalue(), "the log names the stream, never the entry")
+
     def test_health_task_publishes_the_difference_in_failure_counts_not_the_running_total(self):
         rt = make_runtime()
         buf = io.StringIO()
@@ -393,7 +427,7 @@ class OtherEntryPoints(unittest.TestCase):
     def test_maintenance_and_unknown_tasks(self):
         rt = make_runtime()
         out = L.run_schedule(rt, "maintenance")
-        self.assertEqual(sorted(out), ["board_gc", "cognito_sync", "purge", "sweep", "task"])
+        self.assertEqual(sorted(out), ["audit", "board_gc", "cognito_sync", "purge", "sweep", "task"])
         with self.assertRaises(ValueError):
             L.run_schedule(rt, "format-everything")
 

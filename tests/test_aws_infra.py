@@ -2,8 +2,8 @@
 
 What this proves: the template parses, every Ref / GetAtt / Sub / Condition points at something that exists, the security properties the design depends on
 are present (no public bucket, origin access control, no wildcard allow, dead-letter queues, tags, retention, an append-only audit deny), and the handlers and
-environment variables it names exist in the code. What it cannot prove: that CloudFormation accepts every property name and value (cfn-lint and `sam validate`
-are not installed here and were not run), or that any resource can be created in an account.
+environment variables it names exist in the code. What it cannot prove: that any resource can be created in an account. (Phase 5D.1 additionally ran cfn-lint and `sam validate --lint` from an isolated
+virtual environment: both accepted the template. They are not part of this suite because they need extra packages; the command is in docs/aws-local-testing.md.)
 """
 
 import json
@@ -166,6 +166,16 @@ class Template(unittest.TestCase):
         from aws.cognito import ROLE_GROUP
         self.assertEqual(sorted(ROLE_GROUP.values()), ["duty-officers", "suppliers", "volunteers"])
 
+    def test_self_service_password_recovery_is_off_because_it_would_send_real_email(self):
+        pool = next(iter(self.of_type("AWS::Cognito::UserPool").values()))["Properties"]
+        mechanisms = [m["Name"] for m in pool["AccountRecoverySetting"]["RecoveryMechanisms"]]
+        self.assertEqual(mechanisms, ["admin_only"], "Self-service recovery would let anyone holding the (public) client id make Cognito email reset codes")
+
+    def test_the_viewer_address_header_is_forwarded_to_the_api_origin(self):
+        policy = next(iter(self.of_type("AWS::CloudFront::OriginRequestPolicy").values()))["Properties"]["OriginRequestPolicyConfig"]
+        self.assertIn("CloudFront-Viewer-Address", policy["HeadersConfig"]["Headers"])
+        self.assertNotIn("Host", policy["HeadersConfig"]["Headers"])
+
     def test_secrets_are_generated_in_the_stack_and_never_written_in_it(self):
         secrets = self.of_type("AWS::SecretsManager::Secret")
         self.assertEqual(sorted(secrets), ["ApprovalsSecret", "CsrfSecret", "OriginVerifySecret"])
@@ -206,6 +216,11 @@ class Template(unittest.TestCase):
         self.assertGreaterEqual(queues["EventDlq"]["Properties"]["MessageRetentionPeriod"], queues["EventQueue"]["Properties"]["MessageRetentionPeriod"])
         for name, fn in (("EventQueue", "EventsFunction"), ("JobQueue", "WorkerFunction")):
             self.assertGreaterEqual(queues[name]["Properties"]["VisibilityTimeout"], 6 * self.res[fn]["Properties"]["Timeout"], "AWS recommends at least six times the function timeout")
+
+    def test_the_rule_passes_only_the_event_detail_to_the_queue(self):
+        """Found in Phase 5D.1: without InputPath the queue receives EventBridge's wrapper and every consumer would reject it."""
+        rule = self.res["AppEventsRule"]["Properties"]
+        self.assertEqual(rule["Targets"][0]["InputPath"], "$.detail")
 
     def test_event_rule_has_its_own_dead_letter_queue_and_only_it_may_send(self):
         rule = self.res["AppEventsRule"]["Properties"]
@@ -372,7 +387,7 @@ class Template(unittest.TestCase):
         alarms = self.of_type("AWS::CloudWatch::Alarm")
         watched = {(a["Properties"].get("Namespace"), a["Properties"].get("MetricName")) for a in alarms.values()}
         for need in (("AWS/ApiGateway", "5xx"), ("AWS/ApiGateway", "Latency"), ("AWS/Lambda", "Errors"), ("AWS/Lambda", "Throttles"), ("AWS/SQS", "ApproximateNumberOfMessagesVisible"),
-                     ("WarmLink", "AuthFailures"), ("WarmLink", "ApprovalFailures"), ("WarmLink", "DispatchFailures"), ("WarmLink", "OutboxPending")):
+                     ("WarmLink", "AuthFailures"), ("WarmLink", "ApprovalFailures"), ("WarmLink", "DispatchFailures"), ("WarmLink", "OutboxPending"), ("WarmLink", "AuditChainBroken")):
             self.assertIn(need, watched)
         self.assertTrue(any("Metrics" in a["Properties"] for a in alarms.values()), "DynamoDB throttling uses metric math")
         self.assertEqual(sum(1 for a in alarms.values() if a["Properties"].get("Namespace") == "AWS/SQS"), 3, "one per dead-letter queue")
