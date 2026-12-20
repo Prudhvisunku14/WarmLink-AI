@@ -17,6 +17,17 @@ function guard(res) {
   return res;
 }
 
+// The server answers 503 with { error, reason } when its AWS storage cannot be reached or refuses a request. The message is already plain language.
+async function storageMessage(res, fallback) {
+  if (res.status !== 503) return fallback;
+  try {
+    const data = await res.json();
+    return data.error || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 async function json(res) {
   try {
     return await res.json();
@@ -33,7 +44,7 @@ export async function getBoard() {
   } catch {
     throw new ApiError("Cannot reach the WarmLink server.");
   }
-  if (!res.ok) throw new ApiError(`Board request failed (${res.status}).`, res.status);
+  if (!res.ok) throw new ApiError(await storageMessage(res, `Board request failed (${res.status}).`), res.status);
   return json(res);
 }
 
@@ -73,6 +84,10 @@ export async function sendCommand(command) {
     }));
   } catch {
     throw new ApiError("Save status unknown: the server did not answer. Check Activity History before retrying.");
+  }
+  if (res.status === 503) {
+    // AWS storage failed. DynamoDB confirmed nothing, so nothing is shown as saved.
+    throw new ApiError(await storageMessage(res, "The storage service is unavailable. Nothing was saved."), 503);
   }
   if (![200, 400, 403, 409].includes(res.status)) {
     throw new ApiError(`The server rejected the request (${res.status}).`, res.status);

@@ -11,6 +11,8 @@
 # --- Demonstration storage and generated credentials ---
 demo/
 /demo*/
+# the SAM template of the AWS demonstration stack lives in a folder that is named demo (the rule above would hide it)
+!infra/aws/demo/
 credentials.txt
 **/credentials.txt
 

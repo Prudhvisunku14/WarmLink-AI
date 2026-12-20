@@ -97,3 +97,13 @@ export const freshBadge = (f) =>
 export const TIER_LABEL = { 1: "Contact first", 2: "Follow up", 3: "Confirm missing report" };
 export const tierBadge = (t) =>
   t ? `<span class="badge tier-${t}"><span aria-hidden="true">${t === 1 ? "▲" : t === 2 ? "◆" : "○"}</span> ${TIER_LABEL[t]}</span>` : "";
+
+// The URL hash is typed or pasted by people, so it can be malformed (a lone "%", "%E0%A4%A"). decodeURIComponent throws a URIError on those.
+// Returns the decoded text, or null when it cannot be decoded, so the caller can fall back to a safe route instead of crashing the page.
+export function hashText(hash = location.hash) {
+  try {
+    return decodeURIComponent(String(hash).replace(/^#/, ""));
+  } catch {
+    return null;
+  }
+}

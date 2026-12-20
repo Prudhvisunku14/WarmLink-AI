@@ -1,7 +1,7 @@
 // The public site: landing page, sign-in and registration. Nothing here is
 // operational: it shows live public data (DUSIB shelter reports and the forecast)
 // and the three ways in. A role is never chosen here; it comes from the account.
-import { $, safe, day, hour, num, temp, icon } from "./util.js";
+import { $, safe, day, hour, num, temp, icon, hashText } from "./util.js";
 import { S } from "./store.js";
 import { A, login, register, verifyContact } from "./auth.js";
 import { publicOrigin, skeleton } from "./components.js";
@@ -50,7 +50,8 @@ const opts = (map, sel = "") => Object.entries(map).map(([k, v]) => `<option val
 
 // ------------------------------------------------------------------ routing
 export function siteRoute() {
-  const raw = decodeURIComponent(location.hash.replace(/^#/, ""));
+  const raw = hashText();
+  if (raw === null) return { name: "home" };     // a malformed address (a stray "%") shows the landing page instead of throwing a URIError
   const [path, query = ""] = raw.split("?");
   const [name = "home", role = ""] = path.split("/");
   const params = new URLSearchParams(query);

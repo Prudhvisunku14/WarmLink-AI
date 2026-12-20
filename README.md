@@ -1,237 +1,164 @@
 # WarmLink AI
 
-**Winter relief coordination for the Blanket Run challenge** · Team BOOMERS · AWS Winter Hacks 2026
+**Coordinating winter-relief blanket distribution across Delhi.**
+Team **BOOMERS** · Winter Hacks 2026 (WeMakeDevs × AWS Builder Center) · Challenge: *Blanket Run*
 
-WarmLink AI helps a Duty Officer in Delhi match blanket stock, volunteer drivers and shelters that need blankets, and shows how fragile the plan is: which volunteer's withdrawal would hurt most, and who could take over.
+> **Demo video:** *pending, the link will be added here after upload.*
 
-> **Read this first.** Everything operational in Demo Mode (suppliers, volunteers, stock, requests, deliveries) is **simulated**. The 382 shelter names, codes and attendance figures are real public DUSIB data; the weather is a real Open-Meteo forecast. **Travel durations are estimates, and live traffic is not connected.** Demand forecasting was deferred. AWS deployment is pending: nothing has been deployed. Nothing here is a measurement of real-world impact.
+WarmLink AI helps a Duty Officer match blanket stock, volunteer drivers and the night shelters that need blankets. It shows which pickups can be delivered, which cannot and why, and how fragile the plan is: which volunteer's withdrawal would cost the most blankets, and who could take over. The operational board is stored in **Amazon DynamoDB**, with an **AWS Lambda** audit of it.
 
-## Quick Start
+## AWS status (read this first)
 
-You need **Python 3.12** and Git. No AWS account, no API keys, no Docker, no database and no road-network download are needed for the demo, and there are no packages to install by hand.
-
-**Windows**
-
-```powershell
-git clone https://github.com/Prudhvisunku14/WarmLink-AI.git
-cd WarmLink-AI
-.\start_demo.bat
-```
-
-**Linux / macOS**
-
-```bash
-git clone https://github.com/Prudhvisunku14/WarmLink-AI.git
-cd WarmLink-AI
-bash start_demo.sh
-```
-
-The script checks Python (3.10 or newer is accepted; **3.12 is what was tested**), creates a private `.venv`, builds the demonstration data (about 10 seconds the first time), writes local demo logins and opens **http://localhost:8081**. It fetches the public DUSIB report and weather forecast; with no internet use `py -3.12 run.py --demo --offline --open` instead.
-
-**Demo logins** are generated on *your* computer in `demo/credentials.txt` (never in Git; different on every machine). Open it, pick an email and password for **Duty Officer**, **Supplier** or **Volunteer**, and sign in. Demo accounts cannot sign in to Live Mode. A *DEMO MODE* banner is shown on every screen.
-
-Another port: `.\start_demo.bat 9000` or `bash start_demo.sh 9000`. More detail: [docs/quick-start.md](docs/quick-start.md). Optional real road routing is a separate step: [below](#optional-road-network-routing).
-
-## Contents
-
-[Problem](#problem) · [Solution](#solution) · [Features](#key-features) · [Roles](#roles) · [Data](#data-sources-and-demonstration-data) · [Stack](#technology-stack) · [Architecture](#architecture) · [Routing](#geographical-routing) · [Multi-stop](#multi-stop-delivery-optimisation) · [Criticality](#volunteer-criticality-and-backups) · [Reallocation](#dynamic-reallocation) · [What-If](#what-if-simulator) · [Algorithms](#algorithm-comparison) · [Performance](#measured-performance) · [Screenshots](#screenshots) · [Testing](#testing) · [Limitations](#known-limitations) · [AWS](#future-aws-architecture)
+| Question | Answer |
+|---|---|
+| Which AWS services does the project use? | **Amazon DynamoDB** (the operational board), **AWS Lambda** (a stock-conservation audit of the stored board), **CloudWatch Logs**, **IAM**, and **AWS SAM CLI / CloudFormation** to deploy them, all through the **AWS SDK for Python (boto3)**. |
+| Is it deployed to the AWS cloud? | **Not yet. The deployment template and deploy script are ready and validated, but no AWS sign-in was available on the build machine, so nothing has been deployed to the AWS cloud as of this commit** |
+| What was verified against real AWS APIs? | **Nothing yet: no call to the AWS cloud has been made. When the owner runs `tools/deploy_aws_demo.py` and `tools/verify_aws_board.py` against the cloud, this row and the evidence below are updated** |
+| What was verified locally? | The same code against the **official DynamoDB Local** (Docker), the Lambda handler in the **real Lambda runtime image** with `sam local invoke`, and `cfn-lint` / `sam validate --lint` / `sam build` of the deployment template. See [Verification evidence](#verification-evidence). DynamoDB Local is an emulator, **not** the AWS cloud, and the screens say so. |
+| Is the web app hosted on AWS? | **No.** It runs on your computer and talks to AWS. Only the board and the audit live in AWS. |
+| Is real data in AWS? | **No.** Everything stored in AWS is **simulated** and isolated (the table name must start with `warmlink-demo`). |
 
 ## Problem
 
-During a Delhi cold wave, blankets sit in one place, shelters that need them are in another, and volunteers with vehicles have limited shifts and capacity. A coordinator has to answer, at night and with partial data: *which shelters need contacting first, what can go out now, who should carry it, and what happens if a driver drops out?* Public shelter reports are incomplete (about half of shelter-nights are unreported), so guessing is easy and verification is slow.
+During a Delhi cold wave, blankets sit in one place, the shelters that need them are in another, and the volunteers with vehicles have limited shifts, capacity and range. A coordinator has to answer, at night and with partial data: which shelters to contact first, what stock can go out and who carries it, what happens if a driver drops out, and how we know the blankets really arrived. Public shelter reports are incomplete (about half of the shelter-nights in the data we pulled were unreported), so guessing is easy and verification is slow.
 
-## Solution
+## Target users
 
-WarmLink AI keeps **public information** and **team-confirmed operations** strictly apart. Public attendance is shown as *people reported by a shelter*, never converted into blanket demand. Operational allocation uses only confirmed stock, requests and volunteers, solved **exactly** (not by guesswork) with the reasons for every exclusion shown. Every figure says whether it is real, estimated or simulated.
+**Duty Officers** (coordinate a city), **Suppliers** (hold blanket stock), **Volunteers** (drive), and, indirectly, the people who sleep in night shelters.
 
-## Key features
+## Winter theme
 
-* Three role dashboards with server-enforced permissions, sessions, CSRF protection and record ownership.
-* Live public shelter occupancy and weather for Delhi with freshness labels (Cached, Expired, Offline).
-* Stock ledger with atomic, idempotent claims, handover and receipt verification.
-* **Route Intelligence**: each open pickup against each volunteer (vehicle, capacity, distance limit, shift, deadlines), exact recommended plan, explained rejections.
-* **One allocation engine** feeding every screen, with five labelled figures that explain why a capacity-only number is larger than the geographically feasible one.
-* **Multi-stop trips**, **volunteer criticality and backups**, **dynamic reallocation**, a read-only **What-If Simulator**.
-* Optional **real road routing** from OpenStreetMap, computed locally.
-* A **Demo Mode** with 26 scenarios (A to Z) whose results come from the real engine, kept apart from Live Mode.
-* **Approval automation** (Phase 5B.2): explicit, explainable rules approve a record on its own only when independent proof exists, and send everything else to a Duty Officer with the reasons. One-time codes confirm handovers and receipts. Every decision can be reviewed, overridden or revoked.
+A cold-wave decision problem with a short window: get blankets to the right shelter on the right night. The context data is real winter data: the Delhi Urban Shelter Improvement Board (DUSIB) night-shelter report (382 shelters) and an Open-Meteo night forecast.
 
-## Roles
+## Solution and major working features
 
-| Role | Can do |
+WarmLink keeps **public information** and **team-confirmed operations** strictly apart: public attendance is never converted into blanket demand. Allocation uses only confirmed stock, verified requests and registered volunteers and is solved **exactly** (maximum flow), with a reason for every exclusion.
+
+* **Role dashboards** for Duty Officer, Supplier and Volunteer; server-enforced permissions, sessions, CSRF protection.
+* **Public requests and citizen reports** (no account), a verification queue, and explainable approval rules that approve automatically only with independent proof.
+* **Supplier inventory**, **shelter requirements**, and the **allocation optimiser** with explained rejections.
+* **Route Intelligence**, **backup recommendations** and volunteer criticality, **dynamic reallocation**, a read-only **What-If simulator**, multi-stop trips.
+* **Pickup claiming, handover and receipt** confirmed with single-use one-time codes; inventory moves by exactly the delivered quantity.
+* Interactive **maps**, optional OpenStreetMap road routing, and **Demo Mode** (real public data + labelled simulated operations).
+* **AWS-persisted board:** every action runs the unchanged business rules and is committed to DynamoDB with a conditional transaction; the screens are read back from DynamoDB, survive a restart, and an AWS failure is shown as an error, never as a fake save. A **Run audit in AWS Lambda** button re-checks stock conservation on the stored board.
+
+### Screenshots
+
+| | |
 |---|---|
-| **Duty Officer** | Command Centre, shelter intelligence, Approval Automation (review, override, revoke), approve suppliers and volunteers, verify requests, assign and reallocate deliveries (with a recorded reason), Route Intelligence, backups, What-If, map, audit trail |
-| **Supplier** | Register collection points, record and verify stock, post pickups, confirm handover (own stock only) |
-| **Volunteer** | Set availability and shift location, see coarse distance bands before claiming, claim a pickup or a recommended trip, follow ordered stops, confirm delivery |
-
-Rules are enforced on the server, not only in the interface. See [role permissions](docs/role-permissions.md) and [authentication](docs/authentication.md).
-
-## Data sources and demonstration data
-
-| | Real | Simulated (Demo Mode only) |
-|---|---|---|
-| Shelter names, codes, listed capacity, nightly attendance | [DUSIB night-shelter report](https://delhishelterboard.in/occupancy-report/index-dt.php) | |
-| Weather | [Open-Meteo](https://open-meteo.com/en/docs) (CC BY 4.0) | |
-| Suppliers, volunteers, stock, requests, pickups, deliveries | | Generated from a fixed seed, labelled as demonstration |
-| Travel times | | **Estimated** from distance and assumed speeds |
-| Road geometry (optional) | © OpenStreetMap contributors (ODbL) | |
-| Live Mode | Starts empty; only confirmed entries appear | Never present |
-
-Demonstration storage lives in `demo/` (ignored by Git) and cannot be read by Live Mode. See [Demo Mode](docs/demo-mode.md) and [the guided walkthrough](docs/demo-walkthrough.md).
-
-## Technology stack
-
-Python standard library only (`http.server`, `sqlite3`); vanilla JavaScript ES modules with a vendored Leaflet and a strict content-security-policy (no build step, no Node); SQLite; no third-party Python packages. Optional: Chrome or Edge for the browser checks, Docker for a second routing engine, AWS SAM for a later deployment (not used locally).
+| ![Command Centre](docs/screenshots/command-centre.png) | ![Route Intelligence](docs/screenshots/route-intelligence-road-network.png) |
+| Duty Officer Command Centre (simulated data) | Route Intelligence: recommended volunteer and explained rejections |
+| ![DynamoDB persistence panel](docs/screenshots/aws-1440-officer-data-sources-dynamodb.png) | ![AWS failure handling](docs/screenshots/aws-1440-aws-unavailable.png) |
+| The board read back from DynamoDB, hash verified (this capture: DynamoDB Local) | DynamoDB unreachable: a plain error, nothing shown as saved |
+| ![Volunteer handover code](docs/screenshots/5b2-1440-volunteer-handover-code.png) | ![Mobile volunteer](docs/screenshots/mobile-volunteer-pickups.png) |
+| One-time handover code (volunteer) | Volunteer pickups on a phone |
 
 ## Architecture
 
 ```mermaid
-flowchart TB
-  B["Browser<br/>role dashboards, maps"] -->|"HTTP, session cookie, CSRF"| S["run.py<br/>role and ownership checks"]
-  S --> SV["service.py: atomic board, idempotent commands (SQLite)"]
-  S --> AU["auth.py: accounts, sessions (auth.sqlite)"]
-  S --> RA["route_api.py: read-only routing endpoints"]
-  F["Public feeds<br/>DUSIB, Open-Meteo"] --> D["demand.py: demand intelligence (demand.sqlite)"]
-  RA --> TM["travel_matrix: one frozen, cached snapshot"]
-  TM --> RP["route_provider<br/>estimate, road graph, local OSRM"]
-  TM --> AL["allocation.py: ONE canonical allocation (exact optimiser)"]
-  AL --> AN["analysis.py: backups and criticality in the background"]
-  AL --> MS["multistop.py: trips"]
-  AL --> RE["reallocation.py: proposals"]
-  AL --> SI["simulation.py: what-if on a copy"]
-  DEMO["demo_seed.py: simulated operations (demo/ only)"] -.-> SV
+flowchart LR
+  B["Browser<br/>Duty Officer / Supplier / Volunteer"] -->|"HTTP, cookie, CSRF"| S["WarmLink server (run.py)<br/>runs on your computer<br/>business rules · auth · routing"]
+  S -->|"conditional TransactWriteItems<br/>consistent reads"| D[("Amazon DynamoDB<br/>warmlink-demo-data<br/>SIMULATED board")]
+  S -->|"SDK Invoke"| L["AWS Lambda<br/>warmlink-demo-audit"]
+  L -->|"read board, verify SHA-256,<br/>write verdict"| D
+  L --> CW["CloudWatch Logs"]
+  S -.-> Q[("Local SQLite<br/>demo accounts, reports")]
+  F["DUSIB + Open-Meteo<br/>real public data"] --> S
 ```
 
-The simulator and every analysis work on a copy and cannot write. Routing never runs inside a board write. See [architecture](docs/architecture.md).
+The AWS-backed board is one versioned aggregate stored as chunked, SHA-256-hashed items behind a single conditional transaction ([app/aws/board_store.py](app/aws/board_store.py)). Inventory counts, reservations and pickups are rules that span several records, so they are evaluated by the existing business logic, not re-implemented per item. More: [AWS demo deployment](docs/aws-demo-deployment.md), [architecture](docs/architecture.md).
 
-### Data pipeline
+## Technology stack
 
-DUSIB and Open-Meteo are fetched, validated, normalised and stored with freshness metadata; the shelter list is joined to a geocoding pipeline whose every position carries a state (verified, candidate, approximate, simulated). Public data feeds *demand intelligence* (a median comparison and plain-language signals); it never becomes stock or demand. See [data pipeline](docs/data-pipeline.md) and [geocoding](docs/geocoding-pipeline.md).
+Python 3.12 (standard-library server and SQLite for the local application) · vanilla JavaScript ES modules, Leaflet, strict CSP, no build step · exact max-flow optimiser · boto3 for AWS · AWS SAM / CloudFormation, DynamoDB, Lambda, CloudWatch Logs, IAM · Docker for DynamoDB Local and `sam local invoke` · Chrome/Edge over the DevTools protocol for browser checks.
 
-## Geographical routing
+## Quick start (no AWS needed)
 
-Each open pickup is checked against each volunteer: reach the collection point, load, drive to the shelter, within opening hours, deadlines and the shift. Verdicts are *feasible*, *needs verification* or *rejected*, with a reason.
+Requires **Python 3.12** and Git.
 
-* **Without setup** (the default): a labelled estimate (*Estimated travel time — simulation model*).
-* **With the optional road graph**: distance along OpenStreetMap roads per vehicle profile; **duration is still estimated** from road-class speeds. Checked against an independent OSRM car engine over 200 random Delhi pairs: road-distance ratio median 1.01 (10th to 90th percentile 0.95 to 1.20); the duration estimate is about 1.83 times OSRM's. **Live traffic is not connected.** Foot and bicycle engines and goods-vehicle restrictions are not implemented or verified.
+```powershell
+git clone https://github.com/Prudhvisunku14/WarmLink-AI.git
+cd WarmLink-AI
+.\start_demo.bat            # bash start_demo.sh on Linux / macOS  ->  http://localhost:8081
+```
 
-See [advanced routing](docs/advanced-routing.md) and [traffic routing](docs/traffic-routing.md).
+Demo logins are generated on your computer in `demo/credentials.txt` (never in Git). Pick a **Duty Officer**, **Supplier** or **Volunteer** and sign in. Offline: `py -3.12 run.py --demo --offline --open`. Live Mode (empty, your own data): `start_live.bat`. Details: [quick start](docs/quick-start.md), [demo walkthrough](docs/demo-walkthrough.md).
 
-## Approval automation and delivery verification
+## AWS configuration and deployment
 
-Six kinds of record (supplier and volunteer registrations, shelter requests, citizen reports, supplier counts, delivery confirmations) are checked against written rules. A record is approved automatically only with proof the applicant cannot supply alone: an officer-issued enrolment code for a verified organisation, a code sent to the volunteer's own address, an officer-issued link for a shelter, a code shown on the other party's screen. A matching name is not proof, a citizen report is never blanket demand, and a shelter's quantity is what it asked for, never calculated from occupancy. The Duty Officer's **Approval Automation** screen shows every decision with each rule, the next action, and review, override and revoke with a recorded reason. No probability is calculated, no message is sent, the optional AI wording is advisory only, and `WARMLINK_AUTOMATION=off` returns to manual approval. After approvals the planner can post **unclaimed** pickups (it never claims one for a volunteer). See [approval engine](docs/automated-approval-engine.md), [rules](docs/verification-rules.md), [dispatch](docs/automated-dispatch.md), [delivery verification](docs/delivery-verification.md) and [security](docs/approval-security.md).
+**Recommended template: [`infra/aws/demo/template.yaml`](infra/aws/demo/template.yaml)**: one on-demand DynamoDB table, one Lambda function, a 7-day log group and one optional policy; no public endpoint. The 64-resource [`infra/aws/template.yaml`](infra/aws/template.yaml) is a larger production-style design that was **never deployed** (experimental), and the root [`template.yaml`](template.yaml) is the **legacy** Phase 1 prototype.
 
-## Multi-stop delivery optimisation
+```powershell
+py -3.12 -m pip install aws-sam-cli boto3
+aws login                                                     # your own sign-in; never put keys in files
+py -3.12 -X utf8 -B tools\deploy_aws_demo.py                  # validates, shows what it creates, asks, deploys, verifies
+.\start_demo_aws.bat                                          # the demo with the board in DynamoDB (Mumbai, ap-south-1)
+py -3.12 -X utf8 -B tools\verify_aws_board.py --base http://127.0.0.1:8081
+py -3.12 -X utf8 -B tools\deploy_aws_demo.py --delete         # clean up after judging
+```
 
-A volunteer can carry two to four pickups from one collection point in one trip. Pickups are grouped by a heuristic, the best stop order is found exactly (up to six stops), collection always precedes delivery, capacity and deadlines are enforced, one trip per volunteer, one receipt per delivery, and goods already collected are never redistributed automatically. The grouping is labelled *heuristic*, not optimal. See [multi-stop optimisation](docs/multi-stop-optimisation.md).
+Without an AWS account, rehearse against the **official DynamoDB Local** (Docker; labelled as an emulator everywhere): `.\start_demo_aws.bat local`. Configuration is environment variables only (`WARMLINK_AWS_ENABLE`, `WARMLINK_AWS_REGION`, `WARMLINK_TABLE_PREFIX`, `WARMLINK_AUDIT_FUNCTION`, `WARMLINK_DDB_ENDPOINT`; see [.env.example](.env.example)). No credential is read from or written to a file. Cost, IAM, isolation, verification and clean-up: [docs/aws-demo-deployment.md](docs/aws-demo-deployment.md).
 
-## Volunteer criticality and backups
+## Live and local components
 
-*Criticality* is how many blankets stop being deliverable if one volunteer withdraws; *backup readiness* asks, for every planned pickup, whether someone else could take it without dropping another delivery. Phase 5B.1 answers both with an exact alternating-path search instead of re-solving the whole problem, and runs them in the background with a visible status (pending, calculating, completed, partially completed, timed out, stale) so the primary plan appears first. See [volunteer criticality](docs/volunteer-criticality.md) and [performance improvements](docs/performance-improvements.md).
-
-## Dynamic reallocation
-
-When records change (a withdrawal, a recount, a new requirement), the plan is recalculated once after a short quiet period and a revised plan is proposed. An officer reviews and approves or rejects it; either choice is audited. **Confirmed reservations and collected goods are never changed automatically**; an officer moves a delivery with the Reallocate command, which re-checks eligibility. See [dynamic reallocation](docs/dynamic-reallocation.md).
-
-## What-If Simulator
-
-Seven read-only scenarios (volunteer withdraws, stock falls, deadline moves, route closes and others) on an in-memory copy. Nothing is saved. See [what-if simulator](docs/what-if-simulator.md).
-
-## Algorithm comparison
-
-On identical frozen snapshots of the simulated demonstration (`tools/benchmark_5b1.py`, full tables in [docs/benchmark-5b1.md](docs/benchmark-5b1.md)):
-
-| Pickups | Method | Blankets placed | Trips | Optimality |
-|---:|---|---:|---:|---|
-| 25 | First eligible volunteer | 191 | 10 | heuristic |
-| 25 | Nearest feasible volunteer | 215 | 10 | heuristic |
-| 25 | WarmLink exact optimiser | **280** | 10 | **proven** |
-| 25 | + multi-stop trips | 290 | 9 | heuristic |
-| 100 | First eligible volunteer | 211 | 14 | heuristic |
-| 100 | Nearest feasible volunteer | 235 | 14 | heuristic |
-| 100 | WarmLink exact optimiser | **305** | 14 | **proven** |
-| 100 | + multi-stop trips | 333 | 14 | heuristic |
-
-At 5 and 10 pickups the optimiser was also checked against exhaustive search. The 100-pickup row includes 33 synthetic top-ups (marked in the raw file). These are simulated instances, not real shortages.
-
-## Measured performance
-
-Phase 5B already computed the exact allocation. **Phase 5B.1 does not place more blankets and its first solve is slower** (up to about 2.7×, at most 0.12 s). What improved is the follow-up analysis. Dense simulated instances, backup analysis for every planned pickup (Phase 5B stopped at 20 s):
-
-| Pickups | Phase 5B | Phase 5B.1 | Target |
-|---:|---|---|---|
-| 25 | 0.65–0.98 s | 0.004–0.009 s | under 1 s |
-| 50 | 9.4–17.2 s | 0.023–0.026 s | under 3 s |
-| 100 | over 20 s, unfinished (9 to 12 of 100 done) | 0.14–0.19 s | under 5 s |
-
-Results are identical wherever Phase 5B finished. Measured on one Windows machine, Python 3.12; timings vary. With the road graph the first travel matrix takes 5.8 s (5 pickups) to 21.9 s (100 pickups) and is then cached; it runs in the background. Details: [performance improvements](docs/performance-improvements.md), [dense benchmark](docs/benchmark-5b1-dense.md).
-
-## Screenshots
-
-All Demo Mode (simulated data); see [docs/screenshots/README.md](docs/screenshots/README.md).
-
-| | |
+| Component | Where it runs |
 |---|---|
-| ![Command Centre](docs/screenshots/command-centre.png) | ![Allocation summary](docs/screenshots/unified-allocation-summary.png) |
-| Command Centre with the allocation summary and reallocation panel | One allocation, five labelled figures, and why they differ |
-| ![Route Intelligence](docs/screenshots/route-intelligence-road-network.png) | ![Backup readiness](docs/screenshots/backup-readiness.png) |
-| Route Intelligence on the OpenStreetMap road graph | Backup readiness with analysis status |
-| ![Multi-stop](docs/screenshots/multi-stop-trip-map.png) | ![Reallocation](docs/screenshots/dynamic-reallocation.png) |
-| A multi-stop trip on the map | Dynamic reallocation after a volunteer withdraws |
-| ![Traffic](docs/screenshots/simulated-traffic-scenario.png) | ![Mobile](docs/screenshots/mobile-volunteer-pickups.png) |
-| A *simulated* congestion scenario | Volunteer pickups on a phone, with coarse distance bands |
+| Web application, business rules, sign-in, citizen reports | **Your computer** (local) |
+| Operational board of the simulated demo world | **Amazon DynamoDB** (when deployed; DynamoDB Local when rehearsing) |
+| Stock-conservation audit | **AWS Lambda** (when deployed) |
+| Public shelter occupancy and weather | **DUSIB** and **Open-Meteo** (real public data) |
+| Map tiles | OpenStreetMap, loaded by your browser (or `--map-tiles none`) |
 
-## Optional road-network routing
+## Data sources, and demo vs real
 
-Not needed for the demo. It makes route distances follow real roads.
+| Data | Source | Status |
+|---|---|---|
+| Shelter names, codes, listed capacity, nightly attendance | [DUSIB night-shelter report](https://delhishelterboard.in/occupancy-report/index-dt.php) | **Real** public data; may lag or be revised |
+| Weather | [Open-Meteo](https://open-meteo.com/en/docs) (CC BY 4.0) | **Real** forecast |
+| Suppliers, volunteers, stock, requests, pickups, deliveries | `app/demo_seed.py` | **Simulated** (Demo Mode, labelled on every screen) |
+| Everything stored in AWS by this project | the simulated board above | **Simulated** |
+| Travel times | distance and assumed speeds | **Estimated**, no live traffic |
 
-```powershell
-py -3.12 tools\setup_road_network.py        # asks first; downloads a 38 MB OpenStreetMap extract of Delhi; builds a 26 MB graph (about a minute)
-```
+Demo accounts cannot sign in to Live Mode, and Live Mode cannot open the demo folder or the demo table.
 
-Restart the server. No WarmLink data is sent in the download. The files go to `data/roads/` (not in Git). Optional second engine with Docker: `tools\osrm_docker.py`. See [advanced routing](docs/advanced-routing.md). Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright).
+## Verification evidence
 
-## Live Mode
+Run on the author's Windows 11 machine, Python 3.12.9, 20 December 2026. Skipped is not passed.
 
-```powershell
-.\start_live.bat          # Windows   (bash start_live.sh on Linux/macOS)
-```
+| Check | Result | How |
+|---|---|---|
+| Full unit and integration suite | **1340 run, **1317 passed, 0 failed, 23 skipped** (skips are checks that need authorised real records, a local OSRM road server, live internet sources or similar; they are not counted as passed)** | `py -3.12 -X utf8 -B -m unittest discover -s tests -t .` |
+| **DynamoDB garbage-collection race** (an independent audit's finding): reproduced, fixed, 5 deterministic regression tests | reproduced as `BoardCorrupt` on the old code; **pass** after the fix, on the in-memory table **and** on the real DynamoDB API | `tests/test_aws_board.py`, `tests/test_aws_dynamodb_local.py` |
+| Board store on a real DynamoDB API (conditional writes, transactions, 8 concurrent writers, multi-chunk board, audit, missing table) | ****7 of 7 passed**** | `tests/test_aws_dynamodb_local.py`, **DynamoDB Local** (Docker) |
+| AWS configuration, failure mapping, resume-after-restart, audit logic (mock table) | ****30 of 30 passed**** | `tests/test_aws_demo_board.py` |
+| End-to-end through the real web API and an independent SDK read of DynamoDB | ****15 of 15 passed**** | `tools/verify_aws_board.py` against DynamoDB Local |
+| Real frontend in a browser: supplier recount → stored in DynamoDB → officer panel → restart → DynamoDB outage | ****28 of 28 passed**** | `tools/browser_aws.py` against DynamoDB Local |
+| Lambda handler in the real Lambda runtime image | audit verdict `ok: true`, hash verified, `AUDIT#demo` record written | `sam local invoke` + DynamoDB Local |
+| Responsive layout, every screen of every role, plus every form, at 1440 / 1024 / 768 / 390 px; malformed URL hash | ****294 of 294 passed**** | `tools/browser_responsive.py` |
+| `cfn-lint`, `sam validate --lint`, `sam build` on `infra/aws/demo/template.yaml` | clean / valid / succeeded | local |
+| Dependency audit of `requirements-aws.txt` | no known vulnerabilities (`pip-audit`) | local |
+| Credential and personal-path scan | pass (`tests/test_repository_ready.py`) | local |
 
-Runs on http://localhost:8080 with an empty board; the script asks you to create the first Duty Officer (password typed, not echoed). Never contains demonstration data. Details: [reference manual](docs/reference-manual.md).
+**AWS cloud: **not yet verified** (needs the owner's AWS sign-in; see [AWS configuration and deployment](#aws-configuration-and-deployment)).**
 
-## Testing
-
-```powershell
-py -3.12 -X utf8 -B -m unittest discover -s tests -t .      # about 6 minutes
-```
-
-Last full run: **933 tests, 910 passed, 0 failed, 23 skipped.** The skips are tests that need authorised real operational records (pending), opt-in live-internet or browser runs, or an OSRM engine; skipped is not passed. Browser checks (`tools/browser_check.py`, `browser_routes.py`, `browser_demo.py`, `browser_phase5b1.py`, `browser_phase5b2.py`) need Chrome or Edge and are run one at a time. Tests use temporary databases and never touch yours; keep a few hundred MB free in your temp folder. A teammate checklist is in [docs/team-testing-guide.md](docs/team-testing-guide.md); the history is in [docs/phase5B1-report.md](docs/phase5B1-report.md) and [docs/phase5B2-report.md](docs/phase5B2-report.md). The browser checks start their server through `tools/clockshim.py` where the demonstration world must not depend on the hour, and `tests/test_wallclock_independence.py` re-runs the frozen-world tests at several machine times.
+What this does **not** show: that the system works with real traffic or real volunteers, or (unless stated above) on AWS itself. See [Known limitations](#known-limitations).
 
 ## Known limitations
 
-* Durations are **estimates**; no estimate has been compared with a timed real journey. **Live traffic is not connected**; traffic scenarios are simulated multipliers.
-* The road graph covers central and south Delhi only. Foot and bicycle engines and goods-vehicle restrictions are not done.
-* The allocation is exact but unchanged in quality from Phase 5B; multi-stop trips are a single-collection-point heuristic.
-* **Demand forecasting was deferred**: the data (22 real nights, about 48 % of shelter-nights unreported, one night of matching weather) cannot support a validated model. The existing seven-night-median rule is the best baseline measured.
-* Demo operations are simulated; no real stock, delivery or volunteer has been run through the system, so the Phase 3 business scenarios are **pending**.
-* Authentication is local and basic (HTTP on 127.0.0.1, no multi-factor, no email verification or emailed reset).
-* **AWS deployment is pending**: nothing has been deployed or validated.
-* Only blankets are recorded; Python 3.12 is the only version tested.
+* **Simulated operations.** No real stock, delivery or volunteer has run through the system.
+* **AWS cloud:** the stack has been validated and built but **not yet deployed**, because no AWS sign-in was available while building; every AWS check above ran against DynamoDB Local or the Lambda runtime image, not the AWS cloud. The web application is not hosted on AWS.
+* The AWS board is **one aggregate rewritten on every save** (one transaction, at most about 3.5 MB compressed): right for a relief desk, not for thousands of concurrent writers.
+* **Estimated travel**; live traffic is not connected. The optional road graph covers central and south Delhi only.
+* **Authentication is basic** (no multi-factor, no email verification): not ready for real operational data.
+* Demand forecasting was deferred: about 22 real nights with many unreported cannot support a validated model.
+* **No licence has been chosen**; all rights are reserved until the team adds a `LICENSE`.
 
 Full list: [docs/known-limitations.md](docs/known-limitations.md).
 
-## Future AWS architecture
+## AI development tools used
 
-Not built, not deployed. A template (`template.yaml`) describes a private Lambda function, a DynamoDB table (replacing SQLite for a shared board) and a CloudWatch log group; the routing endpoints are not yet available through that relay, and the road graph and background analyses would need a home (for example S3 and a worker). Possible next steps are Amazon Location Service for routing (an inert placeholder exists), Cognito for sign-in (the auth provider interface is ready), and a scheduled refresh of the public feeds. None of it has been tested. See the [reference manual](docs/reference-manual.md#shared-team-board-on-aws-optional) and [Phase 5.5A report](docs/phase5.5A-report.md).
-
-**Phase 5C (prepared, still not deployed).** A fuller AWS design now exists alongside the local application, which is unchanged and remains the default: DynamoDB repositories, a Cognito sign-in provider, an event layer, a Lambda adapter that runs the same request handler, and an infrastructure template in `infra/aws/`. It was tested only against in-memory fakes; no AWS resource has been created, no AWS call has been made and no message has been sent. Start with [docs/aws-architecture.md](docs/aws-architecture.md) (includes the compatibility matrix), then [local testing](docs/aws-local-testing.md), [security](docs/aws-security.md), [cost estimate](docs/aws-cost-estimate.md), [deployment plan](docs/aws-deployment-plan.md), [rollback plan](docs/aws-rollback-plan.md), [service limitations](docs/aws-service-limitations.md) and the [Phase 5C report](docs/phase5C-report.md).
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) and open an issue with one of the templates. Third-party assets and data licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Built with AI coding assistance: **ChatGPT / Codex** and **Claude (Claude Code)**. Design, tests and review remained with the team.
 
 ## Documentation
 
-[Quick start](docs/quick-start.md) · [Reference manual](docs/reference-manual.md) · [Architecture](docs/architecture.md) · [API contracts](docs/api-contracts.md) · [Database schema](docs/database-schema.md) · [Location and privacy](docs/location-and-privacy.md) · [Phase 5B.1 report](docs/phase5B1-report.md) · [Phase 5B.2 report](docs/phase5B2-report.md) · [Demo walkthrough](docs/demo-walkthrough.md)
-
-AI assistance disclosure: this project was built with AI coding assistance from ChatGPT / Codex and Claude (Claude Code). See the [Winter Hacks rules](https://www.wemakedevs.org/aws/winter/rules).
+[AWS demo deployment](docs/aws-demo-deployment.md) · [Submission text](docs/submission/final-submission.md) · [Demo video script](docs/submission/demo-video-outline.md) · [Quick start](docs/quick-start.md) · [Reference manual](docs/reference-manual.md) · [Architecture](docs/architecture.md) · [Concurrency control](docs/concurrency-control.md) · [Security](docs/aws-security.md) · [Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)

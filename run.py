@@ -3,6 +3,7 @@
 import argparse
 import hmac
 import json
+import os
 import sys
 import threading
 import time
@@ -54,6 +55,7 @@ import geo
 import route_api
 import route_provider
 from approvals import ApprovalStore, Refused
+from storage_errors import StorageUnavailable as _StorageUnavailable
 from auth import (AVAILABILITY, ORG_TYPES, VEHICLES, AuthError, LocalAuthProvider, _area, _choice)
 from service import (DynamoStore, SQLiteStore, analysis_view, execute, import_commit, import_preview, public_view,
                      secure_board, secure_execute, sync)
@@ -151,6 +153,9 @@ def make_parser():
     parser.add_argument("--demo", action="store_true",
                         help="Demonstration mode: real public data plus SIMULATED relief operations, in separate storage under demo/ "
                              "(cannot be combined with --db, --auth-db, --demand-db, --ddb or --cloud)")
+    parser.add_argument("--aws-board", action="store_true",
+                        help="With --demo: keep the SIMULATED relief board in Amazon DynamoDB (or DynamoDB Local when WARMLINK_DDB_ENDPOINT is set). "
+                             "Needs WARMLINK_AWS_ENABLE=yes. Everything else stays local.")
     parser.add_argument("--demo-dir", help="Folder for demonstration storage (default demo/ in this folder). Only used with --demo")
     parser.add_argument("--offline", action="store_true", help="With --demo: use the recorded DUSIB and weather fixture instead of fetching public data")
     parser.add_argument("--reseed", action="store_true", help="With --demo: rebuild the simulated operations now, then start")
@@ -208,8 +213,8 @@ def build(args, parser=None, inject=None):
     parser = parser or make_parser()
     if args.demo and (args.db or args.auth_db or args.demand_db or args.approvals_db or args.ddb or args.cloud):
         parser.error("--demo uses its own storage under the demo folder and cannot be combined with --db, --auth-db, --demand-db, --approvals-db, --ddb or --cloud")
-    if (args.demo_dir or args.offline or args.reseed) and not args.demo:
-        parser.error("--demo-dir, --offline and --reseed are only for --demo")
+    if (args.demo_dir or args.offline or args.reseed or getattr(args, "aws_board", False)) and not args.demo:
+        parser.error("--demo-dir, --offline, --reseed and --aws-board are only for --demo")
     demo_on, stores, cookie_name = bool(args.demo), None, (inject or {}).get("cookie_name", "wl_session")
     if inject:
         demo_on, auth, store = False, inject["auth"], inject["store"]
@@ -227,6 +232,13 @@ def build(args, parser=None, inject=None):
             written = demo_mod.write_credentials(env, built["credentials"])
             if written:
                 print(f"Demonstration sign-in details were written once to {written} (local, never committed).", flush=True)
+        if getattr(args, "aws_board", False):  # the simulated board moves to DynamoDB; accounts, reports and approvals of the demonstration stay in demo/
+            from aws import config as aws_config
+            from aws import demo_board
+            try:
+                demo_board.attach(stores, os.environ, reseed=args.reseed, log=lambda m: print(m, flush=True))
+            except (aws_config.ConfigError, _StorageUnavailable) as exc:
+                parser.error(f"--aws-board: {exc}")
         auth, store = stores.auth, stores.store
     else:
         try:
@@ -291,7 +303,6 @@ def build(args, parser=None, inject=None):
         threading.Thread(target=routes.warm, name="route-warmup", daemon=True).start()
     automation = None  # Phase 5B.2: automated approval, verification and dispatch intelligence (needs the local store)
     if demand is not None:
-        import os
         approvals = inject["approvals"] if inject else stores.approvals if demo_on else ApprovalStore(approvals_path(args))
         automation = auto_mod.Automation(store, auth, demand, approvals, routes, demo=demo_on,
                                          contact=inject.get("contact") if inject and inject.get("contact") else contact_mod.choose(demo_on, os.environ),
@@ -417,6 +428,9 @@ def build(args, parser=None, inject=None):
                 return self.fail(exc.status, str(exc), exc.reason, [("Retry-After", str(exc.retry_after))] if exc.retry_after else [])
             except Forbidden as exc:
                 return self.fail(403, str(exc), exc.reason)
+            except _StorageUnavailable as exc:   # AWS failed: say so plainly. Nothing was reported as saved.
+                print("AWS storage unavailable:", exc.reason, exc.detail, flush=True)
+                return self.fail(503, str(exc), exc.reason)
             except dm.Invalid as exc:
                 return self.reply({"error": str(exc), "reason": "invalid", "fields": exc.fields}, 422)
             except Exception as e:
@@ -731,7 +745,11 @@ def build(args, parser=None, inject=None):
                 if endpoint == "POST /api/demo/reset":
                     if body.get("confirm") is not True:
                         raise AuthError("Confirm that you want to reset the simulated operations.", 400, "confirm")
-                    built = demo_mod.build(stores, offline=args.offline, accounts=False, log=lambda *_: None)
+                    if getattr(args, "aws_board", False):  # rebuilt locally in one go, then written to DynamoDB as one board revision
+                        from aws import demo_board
+                        built = demo_board.rebuild(stores, lambda: demo_mod.build(stores, offline=args.offline, accounts=False, log=lambda *_: None))
+                    else:
+                        built = demo_mod.build(stores, offline=args.offline, accounts=False, log=lambda *_: None)
                     routes.set_traffic(ident, {"scenario": "normal"})  # the rebuilt demonstration starts with no simulated traffic
                     return self.reply({"counts": built["world"]["counts"], "seconds": built["seconds"]})
                 if endpoint == "POST /api/demo/recalculate":
@@ -780,7 +798,7 @@ def build(args, parser=None, inject=None):
         def protected(self, path, query):
             ident = auth.identify(self.token())
             endpoint = f"{self.command} {path}"
-            if endpoint not in ("GET /api", "POST /api") and not path.startswith(("/api/auth/", "/api/account/", "/api/officer/", "/api/import/", "/api/analysis", "/api/demand/", "/api/geo/", "/api/analytics", "/api/demo/", "/api/routes/", "/api/automation/", "/api/verify/")):
+            if endpoint not in ("GET /api", "POST /api") and not path.startswith(("/api/auth/", "/api/account/", "/api/officer/", "/api/import/", "/api/analysis", "/api/aws/", "/api/demand/", "/api/geo/", "/api/analytics", "/api/demo/", "/api/routes/", "/api/automation/", "/api/verify/")):
                 return self.send_error(404)
             if ident is None:
                 return self.fail(401, "Sign in required.", "unauthenticated")
@@ -852,6 +870,24 @@ def build(args, parser=None, inject=None):
                 return self.reply(out, out["code"])
             if endpoint == "GET /api/analysis":
                 return self.reply(analysis())
+            if endpoint == "GET /api/aws/board":
+                # Reads the stored record back from DynamoDB and verifies its hash; the local stores have nothing to verify.
+                describe = getattr(store, "describe", None)
+                if not describe:
+                    return self.reply({"service": None, "mode": "local", "persisted": False, "verified": False,
+                                       "message": "This session keeps the board in local SQLite. Start with --demo --aws-board to persist it in DynamoDB."})
+                from aws import demo_board
+                function = demo_board.audit_function(os.environ)
+                audits = demo_board.recent_audits(store) if function and not store.endpoint else []
+                return self.reply({**describe(), "audit": {"function": function, "enabled": bool(function) and not store.endpoint, "recent": audits}})
+            if endpoint == "POST /api/aws/audit":
+                from aws import demo_board
+                function = demo_board.audit_function(os.environ)
+                if not function or not hasattr(store, "describe"):
+                    return self.fail(501, "The AWS Lambda audit is not configured for this session.", "unsupported")
+                verdict = demo_board.invoke_audit(store, function)
+                auth.audit(ident.id, "aws_lambda_audit", f"revision {verdict.get('revision')}"[:60], ident.role)
+                return self.reply(verdict)
             if endpoint == "GET /api/import/template":
                 import importer
                 kind = parse_qs(query).get("kind", [""])[0]

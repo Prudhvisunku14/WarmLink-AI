@@ -104,15 +104,34 @@ class DynamoBoardStore:
         except Exception:
             pass
 
+    @staticmethod
+    def _gen_version(gen):
+        """The board version a generation id starts with (`0000000042-G...`), or None for an id this code did not write."""
+        head = (gen or "").split("-", 1)[0]
+        return int(head) if head.isdigit() else None
+
     def collect_garbage(self):
-        """Remove chunk items that belong to neither the current nor the previous generation. Safe to run any time (the scheduled job does)."""
+        """Remove chunk items of generations OLDER than the previous one. Safe to run at any time, including while writers commit.
+
+        The earlier version built a keep-list of exactly {current, previous} from one read of HEAD and deleted everything else. A writer that
+        committed after that read made its brand-new generation 'everything else', so the collector deleted the live board (BoardCorrupt).
+        A keep-list taken from a snapshot is unsafe because the snapshot goes stale. The rule here depends only on something that can never go
+        wrong with staleness: generation ids begin with the board version, versions only ever increase (HEAD moves by a conditional write
+        on `ver`), and a HEAD that has gone stale can only name an OLDER threshold. So the collector deletes a chunk only when its version is
+        strictly below the version of the previous generation of the HEAD it read. A generation committed afterwards has a higher version and
+        is never touched; the current and previous generations of any HEAD at or after the snapshot are never touched either. Chunks whose id
+        cannot be classified are left alone (a leak, never a loss).
+        """
         head = self._head()
         if not head:
             return 0
-        keep = (f"CHUNK#{head['gen']}#", f"CHUNK#{head['prev_gen']}#" if head.get("prev_gen") else "\0")
+        floor = self._gen_version(head.get("prev_gen") or head["gen"])
+        if floor is None:
+            return 0
         gone = 0
         for r in self.table.query(self.pk, "CHUNK#"):
-            if not r["sk"].startswith(keep):
+            version = self._gen_version(r["sk"].split("#")[1])
+            if version is not None and version < floor:
                 self.table.delete(r["pk"], r["sk"])
                 gone += 1
         return gone

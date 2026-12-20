@@ -322,7 +322,7 @@ summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--pine-
 .search .ico { position: absolute; left: 11px; bottom: 10px; color: var(--ink-3); }
 .search input { padding-left: 36px; }
 .result-count { margin-bottom: 10px; }
-.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; position: relative; } /* position: so visually-hidden (.sr) text inside a wide table is clipped by this scroller instead of widening the whole page */
 table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.data th, table.data td { text-align: left; padding: 9px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
 table.data thead th { font-size: 12px; color: var(--ink-2); font-weight: 650; border-top: 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -1060,6 +1060,8 @@ body.collapsed .nav-grp-items { display: grid; }
 .dm-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: end; }
 .dm-filters label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 650; color: var(--ink-2); }
 .dm-filters .search { grid-column: span 2; }
+.dm-filters > * { min-width: 0; }
+.dm-filters select, .dm-filters input { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }  /* a select has a wide intrinsic minimum; without this it pushed the Verified Requirements filter form past the window edge */
 .dm-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .dm-table th { text-align: left; font-size: 12px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .4px; padding: 8px 10px; border-bottom: 1px solid var(--line-strong); }
 .dm-table td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }

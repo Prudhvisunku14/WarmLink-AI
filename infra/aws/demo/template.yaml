@@ -1,0 +1,139 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  WarmLink AI, Winter Hacks 2026 demonstration stack. SIMULATED relief data only. One on-demand DynamoDB table that holds the demonstration
+  board, one Lambda function that audits it, a 7-day log group and one optional least-privilege policy. No API Gateway, no public endpoint,
+  no VPC, no Cognito, no CloudFront. This is the RECOMMENDED template for the hackathon demo; infra/aws/template.yaml is the larger,
+  never-deployed production design.
+
+Parameters:
+  TableName:
+    Type: String
+    Default: warmlink-demo-data
+    AllowedPattern: '^warmlink-demo[a-z0-9\-]*-data$'
+    ConstraintDescription: Must start with warmlink-demo and end with -data, so simulated records can never share a table with development or production data.
+  AuditFunctionName:
+    Type: String
+    Default: warmlink-demo-audit
+    AllowedPattern: '^warmlink-demo[a-z0-9\-]*$'
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues: [1, 3, 5, 7, 14, 30]
+  CreateAppPolicy:
+    Type: String
+    Default: 'yes'
+    AllowedValues: ['yes', 'no']
+    Description: Create a customer-managed policy that lets ONE person's AWS sign-in run the demonstration application (table access plus invoking the audit function). Nothing is attached to anyone.
+
+Conditions:
+  MakeAppPolicy: !Equals [!Ref CreateAppPolicy, 'yes']
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [x86_64]
+    Tags:
+      Project: warmlink-ai
+      Environment: demo
+      Purpose: hackathon-demo-simulated-data-only
+
+Resources:
+  # ----------------------------------------------------------------------------------------------------------------------------------- data
+  DataTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete          # a demonstration table holding only simulated data: deleting the stack removes it (nothing to retain)
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Ref TableName
+      BillingMode: PAY_PER_REQUEST    # on demand: no idle cost beyond a few kilobytes of storage, no capacity to size
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:        # revision records and audit verdicts expire by themselves
+        AttributeName: ttl
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true              # AWS-owned key: encrypted at rest at no extra cost
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      Tags:
+        - {Key: Project, Value: warmlink-ai}
+        - {Key: Environment, Value: demo}
+        - {Key: Purpose, Value: hackathon-demo-simulated-data-only}
+
+  # ------------------------------------------------------------------------------------------------------------------------------- compute
+  AuditLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AuditFunctionName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  AuditFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: AuditLogGroup
+    Properties:
+      FunctionName: !Ref AuditFunctionName
+      Description: Audits the stored simulated demonstration board with the application's own inventory rules and records the verdict in DynamoDB.
+      CodeUri: ../../../app/
+      Handler: aws.audit_lambda.handler
+      MemorySize: 256
+      Timeout: 30
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref DataTable
+          DDB_ENDPOINT_URL: ''          # empty in AWS. Only `sam local invoke --env-vars` sets it, to reach the DynamoDB Local emulator.
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ReadTheDemoBoardAndAuditsOnly
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query]
+              Resource: !GetAtt DataTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['BOARD#demo', 'AUDIT#demo']
+            - Sid: WriteAuditRecordsOnly
+              Effect: Allow
+              Action: [dynamodb:PutItem]
+              Resource: !GetAtt DataTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['AUDIT#demo']
+
+  # ------------------------------------------------------------------------------------------------------------ the person running the app
+  AppAccessPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: MakeAppPolicy
+    Properties:
+      Description: Run the WarmLink demonstration application against its own table and invoke its audit function. Nothing else.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DemoTable
+            Effect: Allow
+            Action: [dynamodb:DescribeTable, dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:ConditionCheckItem]
+            Resource: !GetAtt DataTable.Arn
+          - Sid: AuditFunction
+            Effect: Allow
+            Action: lambda:InvokeFunction
+            Resource: !GetAtt AuditFunction.Arn
+
+Outputs:
+  TableName:
+    Value: !Ref DataTable
+  AuditFunctionName:
+    Value: !Ref AuditFunction
+  AppPolicyArn:
+    Condition: MakeAppPolicy
+    Value: !Ref AppAccessPolicy
+    Description: Attach to the IAM user or role that runs the application (only needed if that identity cannot already use the table).
+  Region:
+    Value: !Ref AWS::Region

@@ -36,6 +36,8 @@ ENDPOINTS = {
     "GET /api": "any",            # response is filtered to the caller's role
     "POST /api": "any",           # action allowlist and ownership checks per role
     "GET /api/analysis": {"duty_officer"},
+    "POST /api/aws/audit": {"duty_officer"},
+    "GET /api/aws/board": "any",  # persistence metadata only (table, revision, hash, history): no operational record
     "POST /api/import/preview": {"duty_officer"},
     "POST /api/import/commit": {"duty_officer"},
     "GET /api/import/template": {"duty_officer"},

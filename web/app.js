@@ -2,7 +2,7 @@
 // navigation and screens for the role the server reports for the account, and shows
 // an "Access denied" screen for anything outside that role. None of this is a
 // permission check: the server authorises every request again.
-import { $, safe, day, when, icon, num, clock } from "./util.js";
+import { $, safe, day, when, icon, num, clock, hashText } from "./util.js";
 import { S, settings, saveSettings, subscribe, refreshBoard, refreshPublic, refreshAnalysis, startPolling, clearPrivate } from "./store.js";
 import { A, loadSession, onSession, logout } from "./auth.js";
 import { initForms, openForm, checkPending } from "./forms.js";
@@ -42,9 +42,10 @@ const OTHER_ROLE_ROUTES = new Set(Object.values(ROLES).flatMap((r) => Object.key
 
 // ------------------------------------------------------------------ routing
 function parse() {
-  const raw = decodeURIComponent(location.hash.replace(/^#/, ""));
+  const decoded = hashText();
+  const raw = decoded ?? "";
   let [name, a = "", b = ""] = (raw || R.home).split("/");
-  let canonical = null;
+  let canonical = decoded === null ? R.home : null;     // a malformed address (a stray "%") falls back to the home screen instead of throwing a URIError
   if (isOfficer()) {
     if (name === "overview") { name = "command"; canonical = "command"; }
     if (name === "operations") { name = "inventory"; canonical = "inventory"; }
@@ -203,13 +204,18 @@ function syncGroups() {
 }
 
 function chips() {
+  // When the board lives in DynamoDB, the first chip says so and opens the persistence panel (Data Sources).
+  const aws = /dynamodb/i.test(S.backend || "")
+    ? `<a class="chip" href="#sources" title="Where the operational board is stored. Opens the persistence details."><span>${/local/i.test(S.backend) ? "DynamoDB Local (emulator)" : "AWS DynamoDB"} · rev ${S.board?.version ?? ""}</span> ${S.aws?.verified ? `<span class="badge origin-live"><span aria-hidden="true">✓</span> Verified</span>` : ""}</a>`
+    : "";
   if (!S.pub) {
+    if (aws) return aws;
     return S.pubStatus === "loading"
       ? `<span class="chip">Loading sources…</span>`
       : `<a class="chip chip-bad" href="#sources">${icon("alert")} Public data unavailable</a>`;
   }
   const s = S.pub.sources;
-  const out = [];
+  const out = aws ? [aws] : [];
   if (s.shelter) out.push(`<a class="chip" href="#sources" title="${safe(s.shelter.freshness.detail)}"><span>DUSIB · ${s.shelter.latest_night ? "night of " + day(s.shelter.latest_night) : "no report"}</span> ${publicOrigin(s.shelter)}</a>`);
   if (s.weather) out.push(`<a class="chip" href="#sources" title="${safe(s.weather.freshness.detail)}"><span>Forecast</span> ${publicOrigin(s.weather)}</a>`);
   return out.join("");
@@ -219,9 +225,16 @@ function connection() {
   const el = $("conn");
   let cls = "conn-wait", text = "Connecting…", title = "";
   if (!navigator.onLine) { cls = "conn-bad"; text = "Offline"; title = "This device has no network connection."; }
-  else if (S.boardStatus === "error") { cls = "conn-bad"; text = "Board unreachable"; title = S.boardError; }
+  else if (S.boardStatus === "error") { cls = "conn-bad"; text = /AWS|DynamoDB/.test(S.boardError) ? "AWS storage unavailable" : "Board unreachable"; title = S.boardError; }
   else if (S.boardStatus === "ok" && isOfficer() && S.pubStatus === "error") { cls = "conn-warn"; text = "Public data unreachable"; title = S.pubError; }
-  else if (S.boardStatus === "ok") { cls = "conn-ok"; text = "Connected"; title = `Last successful refresh ${when(S.boardAt)}. Connection details are under Settings.`; }
+  else if (S.boardStatus === "ok") {
+    cls = "conn-ok"; text = "Connected"; title = `Last successful refresh ${when(S.boardAt)}. Connection details are under Settings.`;
+    if (/dynamodb/i.test(S.backend || "")) {
+      const local = /local/i.test(S.backend);
+      text = `Connected · ${local ? "DynamoDB Local (emulator)" : "AWS DynamoDB"} · rev ${S.board?.version ?? ""}`;
+      title += ` Board storage: ${S.backend}.`;
+    }
+  }
   el.className = `conn ${cls}`;
   el.title = title;
   el.innerHTML = `<span class="conn-dot" aria-hidden="true"></span><span>${safe(text)}</span>`;
@@ -364,6 +377,7 @@ function signaturePublic() {
 
 subscribe((what) => {
   if (what === "public") syncMode();
+  if (what === "aws") { if (R) { renderShell(); if (route === "sources") renderView(); } return; }
   if (!R) {
     if (what === "public") updateLive();
     return;

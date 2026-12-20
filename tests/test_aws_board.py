@@ -169,6 +169,71 @@ class BoardStorage(unittest.TestCase):
         self.assertEqual(self.store.get()["version"], 5)
         self.assertEqual(self.table.get("BOARD#live", "HEAD")["gen"], head["gen"])
 
+    # -- garbage collection racing a writer (audit finding: DynamoBoardStore.collect_garbage deleted a newly committed generation) -----------
+    def _commit(self, store, versions):
+        doc = store.get()
+        for v in versions:
+            doc = {**doc, "version": v, "log": doc["log"] + [{"n": v}]}
+            self.assertTrue(store.save(doc, v - 1))
+        return doc
+
+    def test_gc_never_deletes_a_generation_committed_after_it_read_head(self):
+        """Deterministic interleaving: GC reads HEAD (v3), a writer commits v4 BEFORE GC lists the chunks, GC continues. v4 and v3 must stay readable."""
+        self._commit(self.store, [1, 2, 3])
+        table, store, fired = self.table, self.store, []
+        real_head = store._head
+
+        def head_then_writer_commits():
+            head = real_head()
+            if not fired:                      # the first HEAD read after this point belongs to collect_garbage; a concurrent writer commits right after it
+                fired.append(1)
+                other = B.DynamoBoardStore(table)
+                doc = other.get()
+                self.assertTrue(other.save({**doc, "version": 4, "log": doc["log"] + [{"n": 4}]}, 3))
+            return head
+
+        store._head = head_then_writer_commits
+        store.collect_garbage()
+        store._head = real_head
+        self.assertEqual(fired, [1], "the interleaving did not happen")
+        board = store.get()                    # BoardCorrupt before the fix
+        self.assertEqual(board["version"], 4)
+        self.assertEqual([e["n"] for e in board["log"]], [1, 2, 3, 4])
+        self.assertEqual(table.get("BOARD#live", "HEAD")["ver"], 4)
+        self.assertEqual(B.DynamoBoardStore(table).get()["version"], 4)
+
+    def test_gc_keeps_current_and_previous_generation_and_removes_only_older_ones(self):
+        self._commit(self.store, [1, 2, 3, 4, 5])
+        for ver in (1, 2):
+            self.table.put({"pk": "BOARD#live", "sk": f"CHUNK#{ver:010d}-STRAY#000", "data": b"x"})
+        head = self.table.get("BOARD#live", "HEAD")
+        self.assertEqual(self.store.collect_garbage(), 2)
+        gens = {r["sk"].split("#")[1] for r in self.table.query("BOARD#live", "CHUNK#")}
+        self.assertIn(head["gen"], gens)
+        self.assertIn(head["prev_gen"], gens, "the previous generation must stay for a reader that raced the last writer")
+        self.assertEqual(len(gens), 2)
+        self.assertEqual(self.store.collect_garbage(), 0)
+
+    def test_gc_ignores_chunks_newer_than_its_snapshot_even_if_not_yet_head(self):
+        """A chunk set whose version is above the HEAD GC saw can only belong to a later commit, never to garbage."""
+        self._commit(self.store, [1, 2, 3])
+        self.table.put({"pk": "BOARD#live", "sk": "CHUNK#0000000009-FUTURE#000", "data": b"x"})
+        self.assertEqual(self.store.collect_garbage(), 0)
+        self.assertIsNotNone(self.table.get("BOARD#live", "CHUNK#0000000009-FUTURE#000"))
+
+    def test_gc_then_normal_updates_conditional_writes_and_revisions_still_work(self):
+        self._commit(self.store, [1, 2, 3])
+        self.store.collect_garbage()
+        doc = self.store.get()
+        self.assertFalse(self.store.save({**doc, "version": 4}, 1), "a stale expected revision is still refused")
+        self.assertTrue(self.store.save({**doc, "version": 4}, 3))
+        self.store.collect_garbage()
+        self.assertEqual(self.store.get()["version"], 4)
+        self.assertEqual([r["ver"] for r in self.store.revisions()], [4, 3, 2, 1])
+
+    def test_gc_on_an_empty_board_is_a_no_op(self):
+        self.assertEqual(self.store.collect_garbage(), 0)
+
     def test_a_lost_response_after_commit_is_not_reported_as_a_conflict(self):
         """The commit lands, the answer is lost, the retry carries the same token: the save is reported as success and applied once."""
         self.table.inject("transact", T.Transient, times=1, after_commit=True)

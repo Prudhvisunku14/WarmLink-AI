@@ -1,7 +1,7 @@
 // Shared client state, local settings and polling.
 // The board is re-read every few seconds; reading pauses while any dialog is
 // open so a refresh can never replace the revision an open form was built on.
-import { getBoard, getPublic, getAnalysis } from "./api.js";
+import { getBoard, getPublic, getAnalysis, officerGet } from "./api.js";
 import { A } from "./auth.js";
 
 const KEY = "warmlink.settings.v1";
@@ -59,6 +59,8 @@ export const S = {
   analysisError: "",
   analysisFor: null,     // board revision it was computed for
   analysisAt: 0,
+  aws: null,             // read-back of the board stored in Amazon DynamoDB (GET /api/aws/board); null while the board is in local storage
+  awsError: "",
   watch: "",             // Duty Officer: a volunteer code to focus on; memory only, never stored
 };
 
@@ -109,11 +111,29 @@ export function acceptBoard(data) {
   S.boardAt = new Date().toISOString();
   globalThis.WL_OPS_EMPTY = (data.state?.version || 0) === 0; // no confirmed record has ever been written
   emit("board");
+  if (/dynamodb/i.test(data.backend || "")) refreshAws(data.state?.version);
   if (A.account?.role === "duty_officer") refreshAnalysis();
 }
 
 // The analysis is derived from the board, never written back. It is re-read when
 // the board revision changes and at least once a minute, because deadlines pass.
+// When the board lives in DynamoDB the server reads the stored record back (HEAD, chunks, SHA-256) so the screen can show what is really persisted.
+// It is re-read only when the board revision changes.
+let awsBusy = false;
+export async function refreshAws(revision) {
+  if (awsBusy || (S.aws && S.aws.revision === revision && !S.awsError)) return;
+  awsBusy = true;
+  try {
+    S.aws = await officerGet("/api/aws/board");
+    S.awsError = "";
+  } catch (e) {
+    S.awsError = e.message;
+  } finally {
+    awsBusy = false;
+    emit("aws");
+  }
+}
+
 let analysisBusy = false;
 export async function refreshAnalysis(force = false) {
   const stale = Date.now() - S.analysisAt > 60000;
@@ -169,5 +189,7 @@ export function clearPrivate() {
   S.analysisStatus = "loading";
   S.analysisFor = null;
   S.analysisAt = 0;
+  S.aws = null;
+  S.awsError = "";
   S.watch = "";
 }
