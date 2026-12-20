@@ -1,0 +1,68 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CloudFormationForTheDemoStackOnly",
+      "Effect": "Allow",
+      "Action": "cloudformation:*",
+      "Resource": [
+        "arn:aws:cloudformation:*:*:stack/warmlink-demo/*",
+        "arn:aws:cloudformation:*:*:stack/aws-sam-cli-managed-default/*",
+        "arn:aws:cloudformation:*:aws:transform/Serverless-2016-10-31"
+      ]
+    },
+    {
+      "Sid": "CloudFormationReadOnlyAndValidate",
+      "Effect": "Allow",
+      "Action": ["cloudformation:ValidateTemplate", "cloudformation:GetTemplateSummary", "cloudformation:ListStacks", "cloudformation:DescribeStacks"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SamArtifactBucketOnly",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::aws-sam-cli-managed-default-*", "arn:aws:s3:::aws-sam-cli-managed-default-*/*"]
+    },
+    {
+      "Sid": "ListBucketsForSam",
+      "Effect": "Allow",
+      "Action": ["s3:ListAllMyBuckets", "s3:GetBucketLocation"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DemoTableOnly",
+      "Effect": "Allow",
+      "Action": "dynamodb:*",
+      "Resource": ["arn:aws:dynamodb:*:*:table/warmlink-demo*", "arn:aws:dynamodb:*:*:table/warmlink-demo*/*"]
+    },
+    {
+      "Sid": "DemoFunctionOnly",
+      "Effect": "Allow",
+      "Action": "lambda:*",
+      "Resource": "arn:aws:lambda:*:*:function:warmlink-demo*"
+    },
+    {
+      "Sid": "DemoLogGroupOnly",
+      "Effect": "Allow",
+      "Action": "logs:*",
+      "Resource": ["arn:aws:logs:*:*:log-group:/aws/lambda/warmlink-demo*", "arn:aws:logs:*:*:log-group:/aws/lambda/warmlink-demo*:*"]
+    },
+    {
+      "Sid": "DescribeLogGroups",
+      "Effect": "Allow",
+      "Action": "logs:DescribeLogGroups",
+      "Resource": "*"
+    },
+    {
+      "Sid": "DemoRolesAndPoliciesOnly",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole", "iam:TagRole", "iam:UntagRole",
+        "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+        "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
+        "iam:CreatePolicy", "iam:DeletePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:TagPolicy"
+      ],
+      "Resource": ["arn:aws:iam::*:role/warmlink-demo*", "arn:aws:iam::*:policy/warmlink-demo*"]
+    }
+  ]
+}

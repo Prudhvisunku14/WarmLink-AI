@@ -6,7 +6,7 @@
 
 **Team BOOMERS** · Winter Hacks 2026 · WeMakeDevs × AWS Builder Center · Challenge: *Blanket Run*
 
-**Demo video: _pending upload; the link will be added here._**
+**Demo video: [https://youtu.be/RewjdjGLvbQ](https://youtu.be/RewjdjGLvbQ)**
 
 [Overview](#overview) · [Features](#key-features-and-innovations) · [Screenshots](#screenshots) · [Architecture](#system-architecture) · [AWS](#aws-integration-and-verification-evidence) · [Run it](#installation-and-execution) · [Tests](#automated-testing-and-security) · [Limitations](#social-impact-and-known-limitations)
 

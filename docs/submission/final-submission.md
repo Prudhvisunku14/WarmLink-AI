@@ -97,7 +97,7 @@ AI coding assistants were used throughout development: **ChatGPT / Codex** and *
 
 ## Demo video
 
-**[OWNER: paste the video link here after uploading. Pending.]**
+https://youtu.be/RewjdjGLvbQ
 
 ## Verification summary
 
