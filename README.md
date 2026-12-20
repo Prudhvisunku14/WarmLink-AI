@@ -8,9 +8,29 @@
 
 **Demo video: [https://youtu.be/RewjdjGLvbQ](https://youtu.be/RewjdjGLvbQ)**
 
-[Overview](#overview) · [Features](#key-features-and-innovations) · [Screenshots](#screenshots) · [Architecture](#system-architecture) · [AWS](#aws-integration-and-verification-evidence) · [Run it](#installation-and-execution) · [Tests](#automated-testing-and-security) · [Limitations](#social-impact-and-known-limitations)
+[Run it](#run-it-locally-in-2-minutes-for-judges) · [Overview](#overview) · [Features](#key-features-and-innovations) · [Screenshots](#screenshots) · [Architecture](#system-architecture) · [AWS](#aws-integration-and-verification-evidence) · [Tests](#automated-testing-and-security) · [Limitations](#social-impact-and-known-limitations)
 
 </div>
+
+---
+
+## Run it locally in 2 minutes (for judges)
+
+Needs **Python 3.12** and Git (Windows PowerShell). Nothing else to install, and no AWS account is needed.
+
+```powershell
+git clone https://github.com/Prudhvisunku14/WarmLink-AI.git
+cd WarmLink-AI
+.\start_demo.bat
+```
+
+The app opens at **http://localhost:8081** in Demo Mode (real public shelter data, simulated relief operations). The first start takes a minute or two while it sets up and builds the demo data, and the server keeps running in that window. Open a **second** PowerShell window in the same `WarmLink-AI` folder to see the sign-in details:
+
+```powershell
+notepad demo\credentials.txt
+```
+
+Pick a role (**Duty Officer**, **Supplier** or **Volunteer**) and sign in with the matching login from that file. The file is created on your own computer and is never in Git. On Linux or macOS use `bash start_demo.sh` and `cat demo/credentials.txt`. More options are in [Installation and execution](#installation-and-execution).
 
 ---
 
