@@ -1,21 +1,12 @@
 <div align="center">
 
-# 🔥 WarmLink AI
+# WarmLink AI
 
 ### Getting every blanket to the shelter that needs it, on the coldest nights in Delhi.
 
 **Team BOOMERS** · Winter Hacks 2026 · WeMakeDevs × AWS Builder Center · Challenge: *Blanket Run*
 
-![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![JavaScript](https://img.shields.io/badge/Frontend-vanilla%20JS%20(no%20build)-F7DF1E?logo=javascript&logoColor=black)
-![DynamoDB](https://img.shields.io/badge/AWS-DynamoDB-4053D6?logo=amazondynamodb&logoColor=white)
-![Lambda](https://img.shields.io/badge/AWS-Lambda-FF9900?logo=awslambda&logoColor=white)
-![SAM](https://img.shields.io/badge/IaC-AWS%20SAM%20%2F%20CloudFormation-E7157B?logo=amazonaws&logoColor=white)
-![Docker](https://img.shields.io/badge/DynamoDB%20Local-Docker-2496ED?logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-1317%20passed%20%C2%B7%2023%20skipped%20%C2%B7%200%20failed-2ea44f)
-![AWS cloud](https://img.shields.io/badge/AWS%20cloud%20deployment-not%20yet%20deployed-lightgrey)
-
-**🎬 Demo video: _pending upload; the link will be added here._**
+**Demo video: _pending upload; the link will be added here._**
 
 [Overview](#overview) · [Features](#key-features-and-innovations) · [Screenshots](#screenshots) · [Architecture](#system-architecture) · [AWS](#aws-integration-and-verification-evidence) · [Run it](#installation-and-execution) · [Tests](#automated-testing-and-security) · [Limitations](#social-impact-and-known-limitations)
 
@@ -44,14 +35,14 @@ The context data is real winter data: the Delhi Urban Shelter Improvement Board 
 
 | | |
 |---|---|
-| 🎯 **Exact allocation optimiser** | Route Intelligence checks every open pickup against every registered volunteer (vehicle, capacity, distance limit, opening hours, deadlines, shift) and recommends the plan that delivers the most blankets by **exact optimisation** (maximum flow), with a reason for every exclusion and a comparison with two simpler methods. If a solve hits its time limit the panel says **"Feasible, not proven optimal"** instead of claiming optimality. |
-| 🛟 **Volunteer criticality and backups** | For each volunteer the system re-solves the plan without them: *criticality = best plan − best plan without that volunteer*. It ranks who is most critical and recommends backups. It is a what-if on the current records, not a probability of withdrawal, and it never assigns anything on its own. |
-| 👥 **Three-role workflow** | **Duty Officer**, **Supplier** and **Volunteer** each get their own dashboard. The role comes from the signed-in account and is enforced on the server; restricted roles never receive the officer board. |
-| 🔐 **Proof of delivery** | Handover and receipt need **both** parties to confirm the same quantity, plus a single-use six-digit code. A mismatch opens a dispute and moves nothing. |
-| 📋 **Verified demand** | Public requests and citizen reports enter a verification queue with explainable rules; automatic approval needs independent proof. |
-| 🔄 **Reallocation, multi-stop trips, What-If** | Proposals when a volunteer drops out or a request changes; chained pickups; a read-only simulator that never touches the board. |
-| ☁️ **AWS-persisted board** | The simulated operational board is stored in **Amazon DynamoDB** (conditional transactions, SHA-256 read-back), with a **Lambda** stock-conservation audit. An AWS failure is shown as an error, never as a fake save. See [AWS](#aws-integration-and-verification-evidence). |
-| 🧪 **Demo Mode** | Real public data plus clearly labelled **simulated** operations, in separate storage. Demo accounts cannot sign in to Live Mode. |
+| **Exact allocation optimiser** | Route Intelligence checks every open pickup against every registered volunteer (vehicle, capacity, distance limit, opening hours, deadlines, shift) and recommends the plan that delivers the most blankets by **exact optimisation** (maximum flow), with a reason for every exclusion and a comparison with two simpler methods. If a solve hits its time limit the panel says **"Feasible, not proven optimal"** instead of claiming optimality. |
+| **Volunteer criticality and backups** | For each volunteer the system re-solves the plan without them: *criticality = best plan − best plan without that volunteer*. It ranks who is most critical and recommends backups. It is a what-if on the current records, not a probability of withdrawal, and it never assigns anything on its own. |
+| **Three-role workflow** | **Duty Officer**, **Supplier** and **Volunteer** each get their own dashboard. The role comes from the signed-in account and is enforced on the server; restricted roles never receive the officer board. |
+| **Proof of delivery** | Handover and receipt need **both** parties to confirm the same quantity, plus a single-use six-digit code. A mismatch opens a dispute and moves nothing. |
+| **Verified demand** | Public requests and citizen reports enter a verification queue with explainable rules; automatic approval needs independent proof. |
+| **Reallocation, multi-stop trips, What-If** | Proposals when a volunteer drops out or a request changes; chained pickups; a read-only simulator that never touches the board. |
+| **AWS-persisted board** | The simulated operational board is stored in **Amazon DynamoDB** (conditional transactions, SHA-256 read-back), with a **Lambda** stock-conservation audit. An AWS failure is shown as an error, never as a fake save. See [AWS](#aws-integration-and-verification-evidence). |
+| **Demo Mode** | Real public data plus clearly labelled **simulated** operations, in separate storage. Demo accounts cannot sign in to Live Mode. |
 
 ## Screenshots
 
@@ -59,12 +50,8 @@ The context data is real winter data: the Delhi Urban Shelter Improvement Board 
 |---|---|
 | ![Command Centre](docs/screenshots/command-centre.png) | ![Route Intelligence](docs/screenshots/route-intelligence-road-network.png) |
 | **Command Centre** (Duty Officer, simulated data) | **Route Intelligence**: recommended volunteer and explained rejections |
-| ![DynamoDB panel](docs/screenshots/aws-1440-officer-data-sources-dynamodb.png) | ![AWS failure](docs/screenshots/aws-1440-aws-unavailable.png) |
-| **Board read back from DynamoDB**, hash verified (this capture: DynamoDB Local emulator) | **DynamoDB unreachable**: plain error, nothing shown as saved |
-| ![Backup readiness](docs/screenshots/backup-readiness.png) | ![Volunteer handover code](docs/screenshots/5b2-1440-volunteer-handover-code.png) |
-| **Backup readiness and criticality** | **One-time handover code** (Volunteer) |
-| ![Dynamic reallocation](docs/screenshots/dynamic-reallocation.png) | ![Mobile](docs/screenshots/mobile-volunteer-pickups.png) |
-| **Dynamic reallocation** | **Volunteer pickups on a phone** |
+| ![DynamoDB panel](docs/screenshots/aws-1440-officer-data-sources-dynamodb.png) | ![Volunteer handover code](docs/screenshots/5b2-1440-volunteer-handover-code.png) |
+| **Board read back from DynamoDB**, hash verified (this capture: DynamoDB Local emulator) | **One-time handover code** (Volunteer) |
 
 ## System architecture
 
@@ -147,19 +134,19 @@ Every step is a business-rule command; with `--aws-board` each one is committed 
 
 ### Locally verified vs deployed to the cloud
 
-> **Honest status:** the AWS cloud stack is **not yet deployed**. No AWS sign-in was available while building, so no call to the AWS cloud has been made. Everything marked ✅ ran against **DynamoDB Local** (the official AWS emulator, run in Docker) or the **real Lambda runtime image**. These use the same API and runtime, but they are **not the AWS cloud**, and the application labels the emulator as such on screen.
+> **Honest status:** the AWS cloud stack is **not yet deployed**. No AWS sign-in was available while building, so no call to the AWS cloud has been made. Everything marked ran against **DynamoDB Local** (the official AWS emulator, run in Docker) or the **real Lambda runtime image**. These use the same API and runtime, but they are **not the AWS cloud**, and the application labels the emulator as such on screen.
 
-| Verified | Status | How |
+| Verified | Result | How |
 |---|---|---|
-| Board store on the real DynamoDB API: conditional writes, transactions, 8 concurrent writers (exactly 1 commit), multi-chunk board, audit, missing table | ✅ 7 of 7 | `tests/test_aws_dynamodb_local.py` on DynamoDB Local |
-| **Garbage-collection race** found by an independent audit: reproduced, fixed, 5 deterministic regression tests | ✅ pass, also on the real DynamoDB API | `tests/test_aws_board.py` |
-| AWS configuration, failure mapping, resume after restart, audit logic | ✅ 30 of 30 | `tests/test_aws_demo_board.py` (mock table) |
-| Web API round trip with an **independent SDK read** of DynamoDB; stale write refused with 409 | ✅ 15 of 15 | `tools/verify_aws_board.py` |
-| Real frontend in a browser: supplier recount → stored → officer panel → app restart → DynamoDB outage | ✅ 28 of 28 | `tools/browser_aws.py` |
-| Audit Lambda in the real Lambda runtime image | ✅ `ok: true`, hash verified, audit record written | `sam local invoke` + DynamoDB Local |
-| Template: `cfn-lint`, `sam validate --lint`, `sam build` | ✅ clean / valid / built | local |
-| Dependency audit of `requirements-aws.txt` | ✅ no known vulnerabilities | `pip-audit` |
-| **Stack deployed to the AWS cloud, table and Lambda verified in the AWS account** | ⏳ **not yet done** | needs the owner's AWS sign-in ([steps](#deploy-to-aws-optional)) |
+| Board store on the real DynamoDB API: conditional writes, transactions, 8 concurrent writers (exactly 1 commit), multi-chunk board, audit, missing table | 7 of 7 | `tests/test_aws_dynamodb_local.py` on DynamoDB Local |
+| **Garbage-collection race** found by an independent audit: reproduced, fixed, 5 deterministic regression tests | pass, also on the real DynamoDB API | `tests/test_aws_board.py` |
+| AWS configuration, failure mapping, resume after restart, audit logic | 30 of 30 | `tests/test_aws_demo_board.py` (mock table) |
+| Web API round trip with an **independent SDK read** of DynamoDB; stale write refused with 409 | 15 of 15 | `tools/verify_aws_board.py` |
+| Real frontend in a browser: supplier recount → stored → officer panel → app restart → DynamoDB outage | 28 of 28 | `tools/browser_aws.py` |
+| Audit Lambda in the real Lambda runtime image | `ok: true`, hash verified, audit record written | `sam local invoke` + DynamoDB Local |
+| Template: `cfn-lint`, `sam validate --lint`, `sam build` | clean / valid / built | local |
+| Dependency audit of `requirements-aws.txt` | no known vulnerabilities | `pip-audit` |
+| **Stack deployed to the AWS cloud, table and Lambda verified in the AWS account** | **not yet done** | needs the owner's AWS sign-in ([steps](#deploy-to-aws-optional)) |
 
 **Templates.** [`infra/aws/demo/template.yaml`](infra/aws/demo/template.yaml) (one on-demand table, one Lambda, one log group, no public endpoint) is **the recommended, minimal stack**. [`infra/aws/template.yaml`](infra/aws/template.yaml) is a larger production-style design that was **never deployed** (experimental), and the root [`template.yaml`](template.yaml) is the **legacy** Phase 1 prototype. Cost, isolation, IAM and cleanup: [AWS demo deployment](docs/aws-demo-deployment.md).
 
@@ -220,10 +207,6 @@ Configuration is environment variables only (see [`.env.example`](.env.example))
 * **Authentication is basic** (no multi-factor, no email verification): not ready for real operational data.
 * Demand forecasting was deferred: about 22 real nights, nearly half unreported, cannot support a validated model.
 * **No licence has been chosen yet;** all rights are reserved until the team adds a `LICENSE`.
-
-## AI development tools used
-
-Built with AI coding assistance: **ChatGPT / Codex** and **Claude (Claude Code)**. Design, tests and review remained with the team.
 
 ## Documentation
 
