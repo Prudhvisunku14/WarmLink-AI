@@ -80,10 +80,10 @@ Starts the **official DynamoDB Local** container (`amazon/dynamodb-local`) on `1
 
 | Evidence | Where it ran | Result |
 |---|---|---|
-| Board store, conditional writes, 8 concurrent writers, GC race, multi-chunk board, audit, missing-table error: `tests/test_aws_dynamodb_local.py` | **DynamoDB Local** (Docker, a real DynamoDB API) | see [README](../README.md#latest-verified-test-results) |
+| Board store, conditional writes, 8 concurrent writers, GC race, multi-chunk board, audit, missing-table error: `tests/test_aws_dynamodb_local.py` | **DynamoDB Local** (Docker, a real DynamoDB API) | see [README](../README.md#automated-testing-and-security) |
 | Frontend + persistence + restart + outage: `tools/browser_aws.py` | DynamoDB Local | see README |
 | Lambda handler in the real Lambda runtime image: `sam local invoke` | Docker, against DynamoDB Local | verdict `ok: true`, integrity verified, written back as an `AUDIT#demo` record |
 | `cfn-lint`, `sam validate --lint`, `sam build` on `infra/aws/demo/template.yaml` | local | clean / valid / succeeded |
-| **AWS cloud deployment** | **not performed by the author of this change: the machine had no AWS credentials** | see [the status section of the README](../README.md#aws-status-read-this-first) |
+| **AWS cloud deployment** | **not performed by the author of this change: the machine had no AWS credentials** | see [the status section of the README](../README.md#locally-verified-vs-deployed-to-the-cloud) |
 
 An AWS-cloud result is only claimed after you run the deployment and verification above and record it.
